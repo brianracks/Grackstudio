@@ -1,7 +1,15 @@
 import { getRowMultiplicity, palletsPerBay } from "./geometry";
+import { guardRailSpec } from "./guard-rail";
 import { manualLineToBom } from "./manual-bom";
 import { bomPartNumber } from "./part-numbers";
-import { componentWeightLb, isSizedPart, quoteUnitPrice } from "./steel";
+import {
+  componentWeightLb,
+  guardPostWeightLb,
+  guardRailUnitPrice,
+  guardRailWeightLb,
+  isSizedPart,
+  quoteUnitPrice,
+} from "./steel";
 import type { BomLine, ConfigGroup, ManualBomLine, PartKey, SafetyElement } from "./types";
 
 const SAFETY_PRICES = {
@@ -127,17 +135,19 @@ export function computeBom(
   const sglRails: Record<number, number> = {};
   const dblRails: Record<number, number> = {};
   for (const el of safety) {
-    const sections = el.numSections || 1;
-    const sLen = el.sectionLengthFt || 10;
+    if (el.type === "bollard") {
+      bollardQty++;
+      continue;
+    }
+    const spec = guardRailSpec(el);
     if (el.type === "guard_rail_single") {
-      sglPosts += sections + 1;
-      sglRails[sLen] = (sglRails[sLen] || 0) + sections;
+      sglPosts += spec.posts;
+      sglRails[spec.lengthFt] = (sglRails[spec.lengthFt] || 0) + spec.rails;
     }
     if (el.type === "guard_rail_double") {
-      dblPosts += sections + 1;
-      dblRails[sLen] = (dblRails[sLen] || 0) + sections * 2;
+      dblPosts += spec.posts;
+      dblRails[spec.lengthFt] = (dblRails[spec.lengthFt] || 0) + spec.rails;
     }
-    if (el.type === "bollard") bollardQty++;
   }
 
   const pushSafety = (
@@ -147,6 +157,7 @@ export function computeBom(
     partNo: string,
     qty: number,
     unitPrice: number,
+    weightLb: number | null = null,
   ) => {
     if (qty <= 0) return;
     const lineTotal = qty * unitPrice;
@@ -160,18 +171,60 @@ export function computeBom(
       partNo,
       qty,
       unitPrice,
-      weightLb: null,
+      weightLb,
       lineTotal,
     });
   };
 
-  pushSafety("sgrPost", SAFETY_PRICES.sgrPost.label, SAFETY_PRICES.sgrPost.desc, SAFETY_PRICES.sgrPost.partNo, sglPosts, SAFETY_PRICES.sgrPost.price);
+  pushSafety(
+    "sgrPost",
+    SAFETY_PRICES.sgrPost.label,
+    SAFETY_PRICES.sgrPost.desc,
+    SAFETY_PRICES.sgrPost.partNo,
+    sglPosts,
+    SAFETY_PRICES.sgrPost.price,
+    guardPostWeightLb(19),
+  );
   Object.entries(sglRails).forEach(([len, qty]) => {
-    pushSafety("sgrRail", SAFETY_PRICES.sgrRail.label, `${len}' ${SAFETY_PRICES.sgrRail.desc}`, `GR-${len}`, qty, SAFETY_PRICES.sgrRail.price);
+    const spec = guardRailSpec({
+      type: "guard_rail_single",
+      sectionLengthFt: Number(len),
+      numSections: 1,
+    });
+    pushSafety(
+      "sgrRail",
+      SAFETY_PRICES.sgrRail.label,
+      `${len}' ${SAFETY_PRICES.sgrRail.desc}`,
+      spec.partNo,
+      qty,
+      guardRailUnitPrice(spec.lengthFt),
+      guardRailWeightLb(spec.lengthFt),
+    );
   });
-  pushSafety("dgrPost", SAFETY_PRICES.dgrPost.label, SAFETY_PRICES.dgrPost.desc, SAFETY_PRICES.dgrPost.partNo, dblPosts, SAFETY_PRICES.dgrPost.price);
+  pushSafety(
+    "dgrPost",
+    SAFETY_PRICES.dgrPost.label,
+    SAFETY_PRICES.dgrPost.desc,
+    SAFETY_PRICES.dgrPost.partNo,
+    dblPosts,
+    SAFETY_PRICES.dgrPost.price,
+    guardPostWeightLb(43),
+  );
   Object.entries(dblRails).forEach(([len, qty]) => {
-    pushSafety("dgrRail", SAFETY_PRICES.dgrRail.label, `${len}' ${SAFETY_PRICES.dgrRail.desc}`, `GR-${len}`, qty, SAFETY_PRICES.dgrRail.price);
+    const spec = guardRailSpec({
+      type: "guard_rail_double",
+      sectionLengthFt: Number(len),
+      numSections: 1,
+    });
+    pushSafety(
+      "dgrRail",
+      SAFETY_PRICES.dgrRail.label,
+      `${len}' ${SAFETY_PRICES.dgrRail.desc}`,
+      spec.partNo,
+      qty,
+      guardRailUnitPrice(spec.lengthFt),
+      guardRailWeightLb(spec.lengthFt),
+    );
   });
   pushSafety("bollard", SAFETY_PRICES.bollard.label, SAFETY_PRICES.bollard.desc, SAFETY_PRICES.bollard.partNo, bollardQty, SAFETY_PRICES.bollard.price);
 

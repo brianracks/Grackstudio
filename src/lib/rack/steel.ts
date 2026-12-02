@@ -16,6 +16,10 @@ export const STEEL_WEIGHTS = {
   beamLbPerFtAt4InFace: 4.2,
   deckLbPerSqFt: 1.4,
   spacerLbPerFt: 2.4,
+  /** Heavy guard-rail tube. The $62 catalog price is one 10 ft rail. */
+  railLbPerFt: 3.5,
+  /** Guard-rail post tube. Post prices stay fixed; this is only the displayed weight. */
+  postLbPerFt: 4.5,
   reference: {
     uprightHeight: 96,
     uprightDepth: 42,
@@ -24,12 +28,14 @@ export const STEEL_WEIGHTS = {
     deckDepth: 42,
     deckWidth: 46,
     spacerLength: 12,
+    railLengthFt: 10,
   },
   anchors: {
     upright: 185,
     beam: 48.5,
     wireDeck: 22,
     rowSpacer: 8.5,
+    rail: 62,
   },
 } as const;
 
@@ -44,6 +50,21 @@ export function isSizedPart(key: string): key is SizedPartKey {
 
 export function roundCents(amount: number): number {
   return Math.round(amount * 100) / 100;
+}
+
+/** One guard-rail piece. $62 stays the price of the 10 ft rail. */
+export function guardRailUnitPrice(lengthFt: number): number {
+  return roundCents(
+    (STEEL_WEIGHTS.anchors.rail * lengthFt) / STEEL_WEIGHTS.reference.railLengthFt,
+  );
+}
+
+export function guardRailWeightLb(lengthFt: number): number {
+  return STEEL_WEIGHTS.railLbPerFt * lengthFt;
+}
+
+export function guardPostWeightLb(heightIn: number): number {
+  return STEEL_WEIGHTS.postLbPerFt * (heightIn / 12);
 }
 
 function inches(value: number, fallback: number): number {
