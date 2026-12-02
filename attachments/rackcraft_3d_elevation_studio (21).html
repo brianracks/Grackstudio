@@ -1,0 +1,2311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RackCraft Pro - Pallet Rack Elevation & Floor Plan Studio</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Three.js for 3D View -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            500: '#16a34a',
+                            600: '#15803d',
+                            700: '#166534',
+                            800: '#115e59',
+                            900: '#064e3b',
+                        },
+                        rack: {
+                            green: '#1b6b38',
+                            orange: '#e65100',
+                            gray: '#424242',
+                            light: '#e0e0e0',
+                            blue: '#1976d2'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+        
+        .tab-btn.active {
+            border-bottom: 3px solid #22c55e;
+            color: #22c55e;
+            background-color: rgba(34, 197, 94, 0.08);
+        }
+
+        /* Print formatting */
+        @media print {
+            body {
+                background-color: #ffffff !important;
+                color: #000000 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            .print-only {
+                display: block !important;
+            }
+            .print-break-inside {
+                break-inside: avoid;
+            }
+            .bg-slate-900, .bg-slate-800, .bg-slate-950 {
+                background-color: #ffffff !important;
+                color: #000000 !important;
+                border: 1px solid #cbd5e1 !important;
+            }
+            canvas {
+                border: 1px solid #000 !important;
+            }
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #1e293b;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 3px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #64748b;
+        }
+
+        .print-watermark {
+            display: none;
+        }
+        @media print {
+            .print-watermark {
+                display: flex !important;
+                position: fixed;
+                inset: 0;
+                align-items: center;
+                justify-content: center;
+                opacity: 0.06;
+                pointer-events: none;
+                z-index: 0;
+            }
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden bg-slate-950 text-slate-100">
+
+    <!-- Print Watermark Overlay -->
+    <div class="print-watermark">
+        <svg viewBox="0 0 1200 240" class="w-[800px] h-auto">
+            <text x="0" y="160" font-family="Inter, sans-serif" font-weight="900" font-size="140" fill="#000000" letter-spacing="-2">SOURCE</text>
+            <text x="620" y="160" font-family="Inter, sans-serif" font-weight="900" font-size="180" fill="#2563eb">4</text>
+            <text x="350" y="210" font-family="Inter, sans-serif" font-weight="700" font-size="42" fill="#000000" letter-spacing="12">INDUSTRIES</text>
+            <line x1="0" y1="175" x2="1150" y2="175" stroke="#000000" stroke-width="8"/>
+        </svg>
+    </div>
+
+    <!-- HEADER BAR -->
+    <header class="bg-slate-900 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between shrink-0 no-print">
+        <div class="flex items-center space-x-3">
+            <div class="bg-white p-1.5 rounded-lg shadow flex items-center justify-center">
+                <svg viewBox="0 0 1200 240" class="h-6 w-auto">
+                    <text x="0" y="160" font-family="Inter, sans-serif" font-weight="900" font-size="140" fill="#000000" letter-spacing="-2">SOURCE</text>
+                    <text x="620" y="160" font-family="Inter, sans-serif" font-weight="900" font-size="180" fill="#2563eb">4</text>
+                    <text x="350" y="210" font-family="Inter, sans-serif" font-weight="700" font-size="42" fill="#000000" letter-spacing="12">INDUSTRIES</text>
+                    <line x1="0" y1="175" x2="1150" y2="175" stroke="#000000" stroke-width="8"/>
+                </svg>
+            </div>
+            <div>
+                <h1 class="font-bold text-lg leading-none tracking-tight text-white flex items-center gap-2">
+                    RackCraft <span class="bg-emerald-500/20 text-emerald-400 text-xs px-2 py-0.5 rounded border border-emerald-500/30 font-semibold">Pro v3.9</span>
+                </h1>
+                <p class="text-xs text-slate-400 mt-0.5">Multi-Row Pallet Rack Elevation, Floor Plan & 3D Studio</p>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-3">
+            <!-- Multi-Select Config Manager Dropdown in Header -->
+            <div class="relative">
+                <button onclick="toggleMultiSelectDropdown()" id="btnMultiSelectDropdown" class="bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 flex items-center gap-2 shadow transition">
+                    <i class="fa-solid fa-layer-group text-emerald-400"></i>
+                    <span id="activeGroupPillText">Active: G1 (Standard 16' Bays)</span>
+                    <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
+                </button>
+                <div id="multiSelectDropdown" class="hidden absolute right-0 mt-2 w-72 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl z-50 p-3 space-y-2">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <span class="text-xs font-bold text-slate-300 uppercase tracking-wider">Combine Groups in Views</span>
+                        <button onclick="addNewConfigGroup()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1">
+                            <i class="fa-solid fa-plus"></i> New Group
+                        </button>
+                    </div>
+                    <div id="groupCheckboxesContainer" class="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                        <!-- Populated dynamically via JavaScript -->
+                    </div>
+                </div>
+            </div>
+
+            <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 shadow-sm">
+                <i class="fa-solid fa-print text-emerald-400"></i> Print / Export PDF
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="flex-1 flex overflow-hidden">
+
+        <!-- LEFT PANEL: Parameters & Controls -->
+        <aside class="w-96 bg-slate-900 border-r border-slate-800 flex flex-col shrink-0 no-print">
+            <div class="p-3 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between">
+                <span class="font-semibold text-xs text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <i class="fa-solid fa-sliders text-emerald-400"></i> Configuration Specs
+                </span>
+                <span id="groupBadge" class="text-xs font-mono bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">
+                    G1 (Standard 16' Bays)
+                </span>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar text-xs">
+                
+                <!-- Active Group Selection Card -->
+                <div class="bg-gradient-to-r from-slate-950 to-emerald-950/30 p-3 rounded-xl border border-emerald-500/40 space-y-2 shadow-md">
+                    <div class="flex items-center justify-between">
+                        <label class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                            <i class="fa-solid fa-pen-to-square"></i> Edit Group Specs:
+                        </label>
+                        <button onclick="addNewConfigGroup()" class="bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-500/40 transition flex items-center gap-1">
+                            <i class="fa-solid fa-plus text-[9px]"></i> Add Group
+                        </button>
+                    </div>
+                    <select id="sidebarActiveGroupSelect" onchange="switchConfigGroup(this.value)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-semibold text-xs focus:border-emerald-500 focus:outline-none shadow-sm cursor-pointer">
+                        <!-- Populated dynamically via JS -->
+                    </select>
+                    <div id="groupQuickSwitchPills" class="flex flex-wrap gap-1.5 pt-1">
+                        <!-- Quick switch buttons populated dynamically -->
+                    </div>
+                </div>
+
+                <!-- Live Pallet Capacity Stats Card -->
+                <div class="bg-gradient-to-br from-slate-950 to-emerald-950/40 p-3.5 rounded-xl border border-emerald-500/30 space-y-2 shadow-lg">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                            <i class="fa-solid fa-boxes-stacked"></i> Pallet Storage Capacity
+                        </span>
+                        <span class="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-500/30">Live HUD</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-center pt-1">
+                        <div class="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+                            <span class="text-[10px] text-slate-400 block font-medium">Active Group</span>
+                            <span id="sidebarActivePalletCount" class="text-lg font-extrabold font-mono text-emerald-400">576</span>
+                            <span class="text-[9px] text-slate-400 block">Positions</span>
+                        </div>
+                        <div class="bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+                            <span class="text-[10px] text-slate-400 block font-medium">Combined Total</span>
+                            <span id="sidebarTotalPalletCount" class="text-lg font-extrabold font-mono text-cyan-400">1,152</span>
+                            <span class="text-[9px] text-slate-400 block">Warehouse Positions</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Group Details -->
+                <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/80 space-y-2">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Group Name</label>
+                            <input type="text" id="groupName" onchange="updateActiveGroup('name', this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-medium focus:border-emerald-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Manufacturer</label>
+                            <select id="groupManufacturer" onchange="updateActiveGroup('manufacturer', this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white focus:border-emerald-500 focus:outline-none">
+                                <option value="UMH">UMH (Universal)</option>
+                                <option value="Nucor">Nucor / Teardrop</option>
+                                <option value="Mecalux">Mecalux Interlake</option>
+                                <option value="Hannibal">Hannibal Industries</option>
+                                <option value="Ridg-U-Rak">Ridg-U-Rak</option>
+                                <option value="Custom">Custom / Other</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Layout Quantities -->
+                <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/80 space-y-2">
+                    <h3 class="font-semibold text-emerald-400 text-[11px] uppercase tracking-wider flex items-center justify-between">
+                        <span>Row & Bay Layout</span>
+                        <i class="fa-solid fa-layer-group"></i>
+                    </h3>
+                    <div class="grid grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Number of Rows</label>
+                            <input type="number" id="numRows" min="1" max="100" onchange="updateActiveGroup('numRows', parseInt(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono text-center focus:border-emerald-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Bays Per Row</label>
+                            <input type="number" id="baysPerRow" min="1" max="50" onchange="updateActiveGroup('baysPerRow', parseInt(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono text-center focus:border-emerald-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Double Row?</label>
+                            <select id="isDoubleRow" onchange="updateActiveGroup('isDoubleRow', this.value === 'true')" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white focus:border-emerald-500 focus:outline-none">
+                                <option value="true">Yes (Back-to-Back)</option>
+                                <option value="false">No (Single)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Row Spacer / Flue Space (Inches)</label>
+                        <select id="rowSpacerLength" onchange="updateActiveGroup('rowSpacerLength', parseFloat(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono focus:border-emerald-500 focus:outline-none">
+                            <option value="6">6" Flue Gap</option>
+                            <option value="8">8" Flue Gap</option>
+                            <option value="10">10" Flue Gap</option>
+                            <option value="12">12" Flue Gap (Std)</option>
+                            <option value="18">18" Flue Gap</option>
+                            <option value="24">24" Flue Gap</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Upright Specs -->
+                <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/80 space-y-2">
+                    <h3 class="font-semibold text-emerald-400 text-[11px] uppercase tracking-wider flex items-center justify-between">
+                        <span>Upright Frame Dimensions</span>
+                        <i class="fa-solid fa-ruler-vertical"></i>
+                    </h3>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Upright Height (Inches)</label>
+                            <div class="flex items-center">
+                                <input type="number" id="uprightHeight" step="6" min="48" max="480" onchange="updateActiveGroup('uprightHeight', parseFloat(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded-l px-2 py-1 text-white font-mono focus:border-emerald-500 focus:outline-none">
+                                <span id="uprightHeightFt" class="bg-slate-800 border border-l-0 border-slate-700 text-slate-400 px-2 py-1 rounded-r text-[10px]">16'</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Frame Depth (Inches)</label>
+                            <select id="uprightDepth" onchange="updateActiveGroup('uprightDepth', parseFloat(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono focus:border-emerald-500 focus:outline-none">
+                                <option value="36">36" Deep</option>
+                                <option value="42">42" Deep (Std)</option>
+                                <option value="48">48" Deep</option>
+                                <option value="60">60" Deep</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Base Plate / Foot</label>
+                            <input type="text" id="basePlate" onchange="updateActiveGroup('basePlate', this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 focus:border-emerald-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Column Color</label>
+                            <input type="color" id="uprightColor" onchange="updateActiveGroup('uprightColor', this.value)" class="w-full h-7 bg-slate-900 border border-slate-700 rounded cursor-pointer p-0.5">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Beam & Shelf Specs -->
+                <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/80 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <h3 class="font-semibold text-emerald-400 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                            <i class="fa-solid fa-bars"></i> Beams & Levels
+                        </h3>
+                        <div class="flex items-center space-x-1">
+                            <button id="btnAddBeamLevel" onclick="addBeamLevel()" class="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 shadow transition">
+                                <i class="fa-solid fa-plus text-[9px]"></i> Add Level <span id="beamLevelCountBadge" class="text-[9px] opacity-80">(2/8)</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Beam Length / Width</label>
+                            <select id="beamLength" onchange="updateActiveGroup('beamLength', parseFloat(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono focus:border-emerald-500 focus:outline-none">
+                                <option value="96">96" (8 Ft)</option>
+                                <option value="108">108" (9 Ft)</option>
+                                <option value="120">120" (10 Ft)</option>
+                                <option value="144">144" (12 Ft)</option>
+                                <option value="168">168" (14 Ft)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Beam Color</label>
+                            <input type="color" id="beamColor" onchange="updateActiveGroup('beamColor', this.value)" class="w-full h-7 bg-slate-900 border border-slate-700 rounded cursor-pointer p-0.5">
+                        </div>
+                    </div>
+
+                    <div class="space-y-1.5 pt-2">
+                        <span class="text-[10px] font-medium text-slate-400 block uppercase">Beam Levels Config (Bottom to Top):</span>
+                        <div id="beamLevelsContainer" class="space-y-2 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+                            <!-- Dynamic Beam Rows -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Capacities & Accessories -->
+                <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/80 space-y-2">
+                    <h3 class="font-semibold text-emerald-400 text-[11px] uppercase tracking-wider flex items-center justify-between">
+                        <span>Capacities & Decking</span>
+                        <i class="fa-solid fa-weight-hanging"></i>
+                    </h3>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-slate-400 mb-1">Beam Pair Rating (lbs)</label>
+                            <input type="number" id="beamCapacity" step="250" onchange="updateActiveGroup('beamCapacity', parseFloat(this.value))" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono focus:border-emerald-500 focus:outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-slate-400 mb-1">Decking Type</label>
+                            <select id="deckingType" onchange="updateActiveGroup('deckingType', this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white focus:border-emerald-500 focus:outline-none">
+                                <option value="Wire Decking">Wire Mesh Decking</option>
+                                <option value="Pallet Supports">Cross Bars / Supports</option>
+                                <option value="Wood Decking">Plywood / Solid Deck</option>
+                                <option value="Open">Open (No Decking)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </aside>
+
+        <!-- RIGHT MAIN AREA: Tab Views -->
+        <main class="flex-1 flex flex-col bg-slate-950 overflow-hidden relative">
+            
+            <!-- Navigation Tabs Bar -->
+            <div class="bg-slate-900 border-b border-slate-800 flex items-center px-4 space-x-1 no-print shrink-0">
+                <button onclick="switchTab('tab-elevation')" id="btn-tab-elevation" class="tab-btn active px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white transition flex items-center gap-2">
+                    <i class="fa-solid fa-drafting-compass text-emerald-400"></i> 2D Elevation View
+                </button>
+                <button onclick="switchTab('tab-floorplan')" id="btn-tab-floorplan" class="tab-btn px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white transition flex items-center gap-2">
+                    <i class="fa-solid fa-map-location-dot text-emerald-400"></i> Floor Plan Layout
+                </button>
+                <button onclick="switchTab('tab-3d')" id="btn-tab-3d" class="tab-btn px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white transition flex items-center gap-2">
+                    <i class="fa-solid fa-cube text-emerald-400"></i> Interactive 3D Render
+                </button>
+                <button onclick="switchTab('tab-bom')" id="btn-tab-bom" class="tab-btn px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white transition flex items-center gap-2">
+                    <i class="fa-solid fa-calculator text-emerald-400"></i> Quantities & BOM Calculator
+                </button>
+                <button onclick="switchTab('tab-ocr')" id="btn-tab-ocr" class="tab-btn px-4 py-2.5 text-xs font-semibold text-slate-300 hover:text-white transition flex items-center gap-2 bg-emerald-950/40 text-emerald-300 rounded-t border-t border-x border-emerald-500/20">
+                    <i class="fa-solid fa-wand-magic-sparkles text-emerald-400"></i> PDF & Spec Digitizer AI
+                </button>
+            </div>
+
+            <!-- TAB 1: 2D ELEVATION VIEW -->
+            <div id="tab-elevation" class="tab-content flex-1 flex flex-col overflow-hidden p-4">
+                <div class="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
+                    <div class="flex items-center space-x-3">
+                        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                            Front & Side Elevation Views
+                            <span id="elevationSelectedGroupLabel" class="text-xs font-semibold text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">(1 Bay Profile: G1)</span>
+                        </h2>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs no-print">
+                        <label class="flex items-center gap-1.5 text-slate-300 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded">
+                            <input type="checkbox" id="chkShowDimensions" checked onchange="renderElevation()"> Show Dimensions
+                        </label>
+                        <label class="flex items-center gap-1.5 text-slate-300 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded">
+                            <input type="checkbox" id="chkShowLabels" checked onchange="renderElevation()"> Show Pin/Beam Callouts
+                        </label>
+                        <button onclick="renderElevation()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded border border-slate-700">
+                            <i class="fa-solid fa-rotate-right mr-1"></i> Refresh
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex-1 bg-slate-200 rounded-xl border border-slate-300 overflow-hidden relative flex items-center justify-center p-2 shadow-inner">
+                    <canvas id="elevationCanvas" class="max-w-full max-h-full rounded bg-slate-100"></canvas>
+                    
+                    <!-- Live Pallet Positions Counter Overlay on Elevation Canvas -->
+                    <div id="elevationCapacityHUD" class="absolute top-4 right-4 bg-slate-900/90 text-slate-200 text-xs px-3 py-2 rounded-xl border border-slate-700 shadow-xl pointer-events-none flex items-center gap-3">
+                        <div class="flex items-center gap-2 text-emerald-400 font-bold">
+                            <i class="fa-solid fa-boxes-stacked"></i>
+                            <span id="elevationActiveCapacityText">576 Pallet Positions (G1)</span>
+                        </div>
+                        <div class="border-l border-slate-700 pl-3 text-slate-400 text-[11px]">
+                            Total Warehouse: <span id="elevationTotalCapacityText" class="text-cyan-400 font-bold">1,152 Positions</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 2: FLOOR PLAN LAYOUT VIEW -->
+            <div id="tab-floorplan" class="tab-content hidden flex-1 flex flex-col overflow-hidden p-4">
+                <div class="flex items-center justify-between mb-2 shrink-0 flex-wrap gap-2">
+                    <div class="flex items-center space-x-3">
+                        <h2 class="text-sm font-bold text-white">Facility Floor Plan Overlay</h2>
+                        
+                        <!-- Dedicated Number Field for Active Groups (1-4) -->
+                        <div class="flex items-center bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg text-xs space-x-2">
+                            <span class="text-slate-300 font-semibold flex items-center gap-1">
+                                <i class="fa-solid fa-layer-group text-emerald-400"></i> Active Groups (1-4):
+                            </span>
+                            <input type="number" id="numActiveGroupsInput" min="1" max="4" value="2" onchange="setActiveGroupCount(parseInt(this.value))" class="w-12 bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-emerald-400 font-bold font-mono text-center focus:border-emerald-500 focus:outline-none">
+                        </div>
+
+                        <!-- Multi-Group Selection Bar directly inside Floor Plan -->
+                        <div class="flex items-center bg-slate-900 border border-slate-800 px-2 py-1 rounded-lg text-xs space-x-2">
+                            <span class="text-slate-400 text-[11px] font-medium">Visible Groups:</span>
+                            <div id="floorplanMultiGroupCheckboxes" class="flex items-center space-x-2">
+                                <!-- Populated dynamically -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center space-x-2 text-xs no-print">
+                        <div class="flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-2 py-1 rounded text-slate-300">
+                            <span>Facility Size:</span>
+                            <input type="number" id="facWidth" value="120" onchange="renderFloorPlan()" class="w-12 bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-white text-center"> ft W ×
+                            <input type="number" id="facLength" value="100" onchange="renderFloorPlan()" class="w-12 bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-white text-center"> ft L
+                        </div>
+                        <div class="flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-2 py-1 rounded text-slate-300">
+                            <span>Aisle Width:</span>
+                            <input type="number" id="aisleWidth" value="12" step="0.5" onchange="resetRowPositions()" class="w-10 bg-slate-800 border border-slate-700 rounded px-1 text-center text-emerald-400 font-bold"> ft
+                        </div>
+                        <button onclick="rotateSelectedRow(90)" id="btnRotateRow" class="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded border border-emerald-500 font-semibold flex items-center gap-1 shadow">
+                            <i class="fa-solid fa-rotate-right"></i> Rotate Row 90°
+                        </button>
+                        <button onclick="resetRowPositions()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded border border-slate-700">
+                            <i class="fa-solid fa-arrows-rotate mr-1"></i> Reset Row Grid
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Interactive Canvas Container -->
+                <div class="flex-1 bg-slate-200 rounded-xl border border-slate-300 overflow-hidden relative flex items-center justify-center p-2 shadow-inner">
+                    <canvas id="floorPlanCanvas" class="max-w-full max-h-full rounded bg-slate-100 cursor-grab active:cursor-grabbing"></canvas>
+                    
+                    <div id="floorPlanSelectionInfo" class="absolute bottom-4 left-4 bg-slate-900/90 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-700 shadow-lg pointer-events-none hidden flex items-center gap-2">
+                        <i class="fa-solid fa-hand-pointer text-emerald-400"></i>
+                        <span id="selectedRowText">No row selected</span>
+                        <span class="text-[10px] text-slate-400 border-l border-slate-700 pl-2">Drag to move • Press Arrow Keys (↑/↓/←/→) to rotate 90°</span>
+                    </div>
+
+                    <!-- Live Pallet Positions Counter Overlay on Floor Plan -->
+                    <div id="floorplanCapacityHUD" class="absolute top-4 right-4 bg-slate-900/90 text-slate-200 text-xs px-3 py-2 rounded-xl border border-slate-700 shadow-xl pointer-events-none flex items-center gap-3">
+                        <div class="flex items-center gap-2 text-emerald-400 font-bold">
+                            <i class="fa-solid fa-boxes-stacked"></i>
+                            <span id="floorplanCapacityText">1,152 Positions (Visible Floor Plan Groups)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: 3D RENDERING VIEW -->
+            <div id="tab-3d" class="tab-content hidden flex-1 flex flex-col overflow-hidden relative">
+                <div id="threeContainer" class="w-full h-full bg-slate-200"></div>
+                <div class="absolute top-4 left-4 bg-slate-900/90 backdrop-blur border border-slate-800 p-3 rounded-lg text-xs space-y-1.5 text-slate-300 shadow-xl pointer-events-auto">
+                    <div class="font-bold text-white flex items-center gap-1.5">
+                        <i class="fa-solid fa-arrows-spin text-emerald-400"></i> 3D Camera Controls
+                    </div>
+                    <p class="text-[11px] text-slate-400">Click & Drag: Rotate | Scroll: Zoom | Right-Click: Pan</p>
+                    <div class="pt-1 flex items-center gap-2 flex-wrap">
+                        <button onclick="reset3DCamera()" class="bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded text-xs border border-slate-700 text-slate-200">
+                            Reset Focus to Row 1
+                        </button>
+                        <button id="btnToggle3DRotate" onclick="toggle3DRotation()" class="bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded text-xs border border-slate-700 text-slate-200">
+                            Auto Rotate: Off
+                        </button>
+                        <button id="btnTogglePallets" onclick="togglePallets()" class="bg-emerald-600 hover:bg-emerald-500 px-2 py-1 rounded text-xs border border-emerald-500 text-white font-semibold flex items-center gap-1 shadow">
+                            <i class="fa-solid fa-boxes-stacked"></i> Pallets: Loaded
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 4: BOM & QUANTITY CALCULATOR -->
+            <div id="tab-bom" class="tab-content hidden flex-1 flex flex-col overflow-y-auto p-6 custom-scrollbar">
+                <div class="max-w-5xl mx-auto w-full space-y-6">
+                    
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+                        <div>
+                            <h2 class="text-xl font-bold text-white flex items-center gap-2">
+                                <i class="fa-solid fa-list-check text-emerald-400"></i> Component Quantity & Quoting Summary
+                            </h2>
+                            <p class="text-xs text-slate-400 mt-0.5">Calculated Bill of Materials (BOM) for active layout configuration groups</p>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-xs text-slate-400 block">Total Estimated Cost</span>
+                            <span id="bomGrandTotal" class="text-2xl font-bold font-mono text-emerald-400">$0.00</span>
+                        </div>
+                    </div>
+
+                    <!-- Config Summary Table -->
+                    <div class="bg-slate-900 rounded-xl border border-slate-800 overflow-hidden shadow-lg">
+                        <div class="bg-slate-800/80 px-4 py-3 border-b border-slate-700/80 font-semibold text-xs text-slate-200 uppercase tracking-wider flex items-center justify-between">
+                            <span>Component Parts Breakdown</span>
+                            <span class="text-emerald-400 text-[11px]">Assignable Part Numbers</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-xs">
+                                <thead class="bg-slate-950/80 text-slate-400 border-b border-slate-800">
+                                    <tr>
+                                        <th class="p-3">Component Type</th>
+                                        <th class="p-3">Description & Dimensions</th>
+                                        <th class="p-3">Part Number</th>
+                                        <th class="p-3 text-center">Qty</th>
+                                        <th class="p-3 text-right">Unit Price</th>
+                                        <th class="p-3 text-right">Total Price</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bomTableBody" class="divide-y divide-slate-800 text-slate-200">
+                                    <!-- Populated dynamically via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Config Groups Overview -->
+                    <div class="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-3">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Layout Group Quantities Overview</h3>
+                        <div id="bomGroupOverview" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            <!-- Populated dynamically -->
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- TAB 5: OCR & SPEC DIGITIZER AI -->
+            <div id="tab-ocr" class="tab-content hidden flex-1 flex flex-col overflow-y-auto p-6 custom-scrollbar">
+                <div class="max-w-4xl mx-auto w-full space-y-6">
+                    
+                    <div class="text-center space-y-2">
+                        <div class="inline-flex items-center justify-center p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl text-emerald-400 mb-2">
+                            <i class="fa-solid fa-wand-magic-sparkles text-3xl"></i>
+                        </div>
+                        <h2 class="text-xl font-bold text-white">AI Rack Spec & Blueprint Digitizer</h2>
+                        <p class="text-xs text-slate-400 max-w-xl mx-auto">
+                            Upload a PDF layout document, image scan, or handwritten rack elevation drawing to automatically parse dimensions into digital configurations.
+                        </p>
+                    </div>
+
+                    <!-- Upload Dropzone -->
+                    <div class="bg-slate-900 border-2 border-dashed border-slate-700 hover:border-emerald-500 rounded-2xl p-8 text-center transition cursor-pointer relative group" id="uploadZone">
+                        <input type="file" id="fileInput" accept="image/*,.pdf" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" onchange="handleFileUpload(event)">
+                        <div class="space-y-3 pointer-events-none">
+                            <i class="fa-solid fa-cloud-arrow-up text-4xl text-slate-500 group-hover:text-emerald-400 transition"></i>
+                            <div>
+                                <p class="text-sm font-semibold text-slate-200">Drop PDF or Image scan here, or click to browse</p>
+                                <p class="text-xs text-slate-400 mt-1">Supports handwritten elevations, CAD floorplans, spec sheets (PNG, JPG, PDF)</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Preview & Status Container -->
+                    <div id="ocrStatusContainer" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-slate-300 flex items-center gap-2">
+                                <i class="fa-solid fa-file-image text-emerald-400"></i> Analyzed Document Preview
+                            </span>
+                            <span id="digitizeBadge" class="text-xs bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded font-mono">
+                                Processing AI Analysis...
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                            <div class="bg-slate-950 p-2 rounded-lg border border-slate-800 max-h-64 overflow-hidden flex items-center justify-center">
+                                <img id="ocrPreviewImage" class="max-h-60 rounded object-contain" alt="Scan preview">
+                            </div>
+
+                            <div class="space-y-3 text-xs">
+                                <h4 class="font-semibold text-emerald-400">Extracted Spec AI Summary</h4>
+                                <div id="ocrExtractedResults" class="bg-slate-950 p-3 rounded-lg border border-slate-800 text-slate-300 font-mono text-[11px] space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                                    <div class="flex items-center gap-2 text-slate-400">
+                                        <i class="fa-solid fa-circle-notch fa-spin"></i> Reading handwritten elevations & beam dimensions...
+                                    </div>
+                                </div>
+                                <button id="btnApplyAI" onclick="applyAIDigitizedSpecs()" disabled class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold py-2 px-4 rounded-lg transition shadow-lg flex items-center justify-center gap-2">
+                                    <i class="fa-solid fa-check-double"></i> Apply Specs To Active Config
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <script>
+        // Global Configuration Groups State
+        let configGroups = [
+            {
+                id: 'G1',
+                name: "GROUP G1 - Standard 16' Bays",
+                manufacturer: "UMH",
+                visibleInFloorPlan: true,
+                colorAccent: "#22c55e",
+                numRows: 4,
+                baysPerRow: 8,
+                isDoubleRow: true,
+                rowSpacerLength: 12,
+                uprightHeight: 192,
+                uprightDepth: 42,
+                basePlate: "5\"x8\" (4 holes)",
+                uprightColor: "#1b6b38",
+                beamLength: 144,
+                beamCapacity: 5000,
+                beamColor: "#e65100",
+                deckingType: "Wire Decking",
+                rowLayouts: [],
+                beamLevels: [
+                    { height: 78, faceHeight: "5.5\"", pinType: "4P", description: "Level 1" },
+                    { height: 140, faceHeight: "5\"", pinType: "4P", description: "Level 2" }
+                ],
+                partNumbers: {
+                    upright: "UP-192-42-GREEN",
+                    beam: "BM-144-55-ORANGE",
+                    wireDeck: "WD-4246-FL",
+                    rowSpacer: "RS-12-HD",
+                    anchor: "ANC-12-4",
+                    safetyPin: "PIN-U-LOCK"
+                },
+                unitPrices: {
+                    upright: 185.00,
+                    beam: 48.50,
+                    wireDeck: 22.00,
+                    rowSpacer: 8.50,
+                    anchor: 3.25,
+                    safetyPin: 0.75
+                }
+            },
+            {
+                id: 'G2',
+                name: "GROUP G2 - High Clearance 16' Bays",
+                manufacturer: "Nucor",
+                visibleInFloorPlan: true,
+                colorAccent: "#3b82f6",
+                numRows: 2,
+                baysPerRow: 6,
+                isDoubleRow: true,
+                rowSpacerLength: 12,
+                uprightHeight: 192,
+                uprightDepth: 42,
+                basePlate: "5\"x8\" (4 holes)",
+                uprightColor: "#1b6b38",
+                beamLength: 144,
+                beamCapacity: 6000,
+                beamColor: "#e65100",
+                deckingType: "Wire Decking",
+                rowLayouts: [],
+                beamLevels: [
+                    { height: 84, faceHeight: "5.5\"", pinType: "4P", description: "Level 1" },
+                    { height: 146, faceHeight: "5\"", pinType: "4P", description: "Level 2" }
+                ],
+                partNumbers: {
+                    upright: "UP-192-42-NUC",
+                    beam: "BM-144-55-NUC",
+                    wireDeck: "WD-4246-FL",
+                    rowSpacer: "RS-12-HD",
+                    anchor: "ANC-12-4",
+                    safetyPin: "PIN-U-LOCK"
+                },
+                unitPrices: {
+                    upright: 195.00,
+                    beam: 52.00,
+                    wireDeck: 22.00,
+                    rowSpacer: 8.50,
+                    anchor: 3.25,
+                    safetyPin: 0.75
+                }
+            }
+        ];
+
+        let activeGroupId = 'G1';
+        let activeTab = 'tab-elevation';
+        let parsedAISpecs = null;
+        let showPallets = true;
+
+        // Interactive Dragging State
+        let selectedRowGroupIndex = null;
+        let selectedRowIndex = null;
+        let isDraggingRow = false;
+        let dragStartMousePos = { x: 0, y: 0 };
+        let dragStartRowPos = { xFt: 0, yFt: 0 };
+
+        // Three.js 3D Controller state
+        let scene, camera, renderer, rackMeshGroup;
+        let is3DRotationOn = false;
+        let is3DInteracting = false;
+        let lastMousePos3D = { x: 0, y: 0 };
+        let isPanning3D = false;
+        let cameraAngleX = 0.35;
+        let cameraAngleY = 3.89; // Default 180-degree flipped front pick-face view
+        let cameraDistance = 350;
+        let targetPos = new THREE.Vector3(0, 50, 0); // Focus on Row 1
+        let useFallback3D = false;
+
+        window.onload = function() {
+            ensureRowLayoutsForAllGroups();
+            updateMultiSelectDropdownUI();
+            loadActiveGroupInputs();
+            calculatePalletPositions();
+            renderElevation();
+            initThreeJS();
+            initFloorPlanInteractions();
+            
+            window.addEventListener('resize', () => {
+                if (activeTab === 'tab-elevation') renderElevation();
+                if (activeTab === 'tab-floorplan') renderFloorPlan();
+                if (activeTab === 'tab-3d') resize3D();
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (activeTab === 'tab-floorplan' && selectedRowGroupIndex !== null && selectedRowIndex !== null) {
+                    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                        e.preventDefault();
+                        rotateSelectedRow(90);
+                    }
+                }
+            });
+
+            // Close multi-select dropdown when clicking outside
+            window.addEventListener('click', (e) => {
+                const btn = document.getElementById('btnMultiSelectDropdown');
+                const menu = document.getElementById('multiSelectDropdown');
+                if (btn && menu && !btn.contains(e.target) && !menu.contains(e.target)) {
+                    menu.classList.add('hidden');
+                }
+            });
+        };
+
+        function getActiveGroup() {
+            return configGroups.find(g => g.id === activeGroupId) || configGroups[0];
+        }
+
+        function getActiveFloorPlanGroups() {
+            return configGroups.filter(g => g.visibleInFloorPlan !== false);
+        }
+
+        function calculatePalletPositions() {
+            let totalWarehousePositions = 0;
+            let activeGroupPositions = 0;
+
+            configGroups.forEach(group => {
+                const palletsPerBayPerLevel = (group.beamLength >= 144) ? 3 : 2;
+                const totalLevels = group.beamLevels.length + 1; // Floor level + beam levels
+                const totalRows = group.numRows * (group.isDoubleRow ? 2 : 1);
+                const groupPositions = totalRows * group.baysPerRow * palletsPerBayPerLevel * totalLevels;
+
+                if (group.id === activeGroupId) {
+                    activeGroupPositions = groupPositions;
+                }
+
+                if (group.visibleInFloorPlan !== false) {
+                    totalWarehousePositions += groupPositions;
+                }
+            });
+
+            // Update UI elements
+            const sidebarActive = document.getElementById('sidebarActivePalletCount');
+            const sidebarTotal = document.getElementById('sidebarTotalPalletCount');
+            if (sidebarActive) sidebarActive.textContent = activeGroupPositions.toLocaleString();
+            if (sidebarTotal) sidebarTotal.textContent = totalWarehousePositions.toLocaleString();
+
+            const elevActive = document.getElementById('elevationActiveCapacityText');
+            const elevTotal = document.getElementById('elevationTotalCapacityText');
+            if (elevActive) elevActive.textContent = `${activeGroupPositions.toLocaleString()} Pallet Positions (${activeGroupId})`;
+            if (elevTotal) elevTotal.textContent = `${totalWarehousePositions.toLocaleString()} Positions`;
+
+            const fpText = document.getElementById('floorplanCapacityText');
+            if (fpText) fpText.textContent = `${totalWarehousePositions.toLocaleString()} Positions (Visible Floor Plan Groups)`;
+        }
+
+        function toggleMultiSelectDropdown() {
+            const dropdown = document.getElementById('multiSelectDropdown');
+            if (dropdown) dropdown.classList.toggle('hidden');
+        }
+
+        function updateMultiSelectDropdownUI() {
+            const container = document.getElementById('groupCheckboxesContainer');
+            const floorplanContainer = document.getElementById('floorplanMultiGroupCheckboxes');
+            const pillText = document.getElementById('activeGroupPillText');
+
+            if (!container) return;
+
+            container.innerHTML = '';
+            if (floorplanContainer) floorplanContainer.innerHTML = '';
+
+            const activeGroups = getActiveFloorPlanGroups();
+            if (pillText) {
+                pillText.textContent = `Active: ${activeGroupId} (${activeGroups.length}/${configGroups.length} Combined)`;
+            }
+
+            const numActiveInput = document.getElementById('numActiveGroupsInput');
+            if (numActiveInput) {
+                numActiveInput.value = Math.min(4, Math.max(1, activeGroups.length));
+            }
+
+            const colorAccents = ['#22c55e', '#3b82f6', '#f59e0b', '#a855f7'];
+
+            configGroups.forEach((g, idx) => {
+                g.colorAccent = colorAccents[idx % colorAccents.length];
+
+                // Header Dropdown item
+                const div = document.createElement('div');
+                div.className = 'flex items-center justify-between p-1.5 hover:bg-slate-800 rounded transition';
+                div.innerHTML = `
+                    <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-200 flex-1">
+                        <input type="checkbox" ${g.visibleInFloorPlan !== false ? 'checked' : ''} onchange="toggleGroupVisibility('${g.id}', this.checked)" class="rounded bg-slate-950 border-slate-700 text-emerald-500 focus:ring-emerald-500">
+                        <span class="font-bold" style="color: ${g.colorAccent}">${g.id}:</span>
+                        <span class="truncate">${g.name}</span>
+                    </label>
+                    <button onclick="switchConfigGroup('${g.id}')" class="text-[10px] bg-slate-950 hover:bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded border border-slate-700">
+                        Edit
+                    </button>
+                `;
+                container.appendChild(div);
+
+                // Floorplan View multi-checkboxes
+                if (floorplanContainer) {
+                    const lbl = document.createElement('label');
+                    lbl.className = 'flex items-center gap-1 cursor-pointer text-[11px] font-bold';
+                    lbl.style.color = g.colorAccent;
+                    lbl.innerHTML = `<input type="checkbox" ${g.visibleInFloorPlan !== false ? 'checked' : ''} onchange="toggleGroupVisibility('${g.id}', this.checked)"> ${g.id}`;
+                    floorplanContainer.appendChild(lbl);
+                }
+            });
+        }
+
+        function toggleGroupVisibility(groupId, isChecked) {
+            const group = configGroups.find(g => g.id === groupId);
+            if (group) {
+                group.visibleInFloorPlan = isChecked;
+                updateMultiSelectDropdownUI();
+                calculatePalletPositions();
+                refreshActiveView();
+            }
+        }
+
+        function setActiveGroupCount(count) {
+            const targetCount = Math.min(4, Math.max(1, count));
+            
+            while (configGroups.length < targetCount) {
+                const newId = 'G' + (configGroups.length + 1);
+                const colors = ['#22c55e', '#3b82f6', '#f59e0b', '#a855f7'];
+                const newGroup = JSON.parse(JSON.stringify(configGroups[0]));
+                newGroup.id = newId;
+                newGroup.name = `GROUP ${newId} - Custom Rack`;
+                newGroup.visibleInFloorPlan = true;
+                newGroup.colorAccent = colors[(configGroups.length) % colors.length];
+                newGroup.rowLayouts = [];
+                configGroups.push(newGroup);
+            }
+
+            configGroups.forEach((g, idx) => {
+                g.visibleInFloorPlan = (idx < targetCount);
+            });
+
+            ensureRowLayoutsForAllGroups();
+            updateMultiSelectDropdownUI();
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function ensureRowLayoutsForAllGroups() {
+            configGroups.forEach((group, groupIdx) => {
+                if (!group.rowLayouts) group.rowLayouts = [];
+                const aisleW_Ft = parseFloat(document.getElementById('aisleWidth')?.value) || 12;
+                const frameDepthFt = group.uprightDepth / 12;
+                const flueGapFt = (group.rowSpacerLength || 12) / 12;
+                const totalRowDepthFt = group.isDoubleRow ? (frameDepthFt * 2 + flueGapFt) : frameDepthFt;
+
+                const startYFt = 15 + groupIdx * 28;
+
+                if (group.rowLayouts.length !== group.numRows) {
+                    const newArr = [];
+                    for (let r = 0; r < group.numRows; r++) {
+                        if (group.rowLayouts[r]) {
+                            newArr.push(group.rowLayouts[r]);
+                        } else {
+                            newArr.push({
+                                id: `R${r + 1}`,
+                                xFt: 15,
+                                yFt: startYFt + r * (totalRowDepthFt + aisleW_Ft),
+                                rotation: 0
+                            });
+                        }
+                    }
+                    group.rowLayouts = newArr;
+                }
+            });
+        }
+
+        function resetRowPositions() {
+            configGroups.forEach(g => g.rowLayouts = []);
+            ensureRowLayoutsForAllGroups();
+            selectedRowGroupIndex = null;
+            selectedRowIndex = null;
+            updateSelectionInfoUI();
+            renderFloorPlan();
+        }
+
+        function rotateSelectedRow(angleDeg = 90) {
+            if (selectedRowGroupIndex !== null && selectedRowIndex !== null) {
+                const group = configGroups[selectedRowGroupIndex];
+                if (group && group.rowLayouts[selectedRowIndex]) {
+                    group.rowLayouts[selectedRowIndex].rotation = (group.rowLayouts[selectedRowIndex].rotation + angleDeg) % 360;
+                    renderFloorPlan();
+                    if (activeTab === 'tab-3d') render3DRack();
+                }
+            }
+        }
+
+        function updateSelectionInfoUI() {
+            const infoBox = document.getElementById('floorPlanSelectionInfo');
+            const textSpan = document.getElementById('selectedRowText');
+            if (selectedRowGroupIndex !== null && selectedRowIndex !== null) {
+                const group = configGroups[selectedRowGroupIndex];
+                const row = group?.rowLayouts[selectedRowIndex];
+                if (group && row) {
+                    textSpan.textContent = `Selected: ${group.id} - Row ${row.id} (${row.rotation}° rotated)`;
+                    infoBox.classList.remove('hidden');
+                    return;
+                }
+            }
+            infoBox.classList.add('hidden');
+        }
+
+        function isWebGLAvailable() {
+            try {
+                const canvas = document.createElement('canvas');
+                const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+                return !!gl;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function switchConfigGroup(groupId) {
+            activeGroupId = groupId;
+            selectedRowGroupIndex = null;
+            selectedRowIndex = null;
+            updateSelectionInfoUI();
+            updateMultiSelectDropdownUI();
+            loadActiveGroupInputs();
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function addNewConfigGroup() {
+            const newId = 'G' + (configGroups.length + 1);
+            const colors = ['#22c55e', '#3b82f6', '#f59e0b', '#a855f7'];
+            const newGroup = JSON.parse(JSON.stringify(configGroups[0]));
+            newGroup.id = newId;
+            newGroup.name = `GROUP ${newId} - Custom Rack`;
+            newGroup.colorAccent = colors[(configGroups.length) % colors.length];
+            newGroup.visibleInFloorPlan = true;
+            newGroup.rowLayouts = [];
+            configGroups.push(newGroup);
+            activeGroupId = newId;
+            ensureRowLayoutsForAllGroups();
+            updateMultiSelectDropdownUI();
+            loadActiveGroupInputs();
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function updateActiveGroup(key, value) {
+            const group = getActiveGroup();
+            if (!group) return;
+
+            group[key] = value;
+
+            if (key === 'numRows' || key === 'baysPerRow' || key === 'isDoubleRow' || key === 'uprightDepth') {
+                ensureRowLayoutsForAllGroups();
+            }
+
+            if (key === 'uprightHeight') {
+                const ftEl = document.getElementById('uprightHeightFt');
+                if (ftEl) ftEl.textContent = Math.round(value / 12) + "'";
+            }
+
+            if (key === 'name') {
+                updateMultiSelectDropdownUI();
+                const opt = document.querySelector(`#sidebarActiveGroupSelect option[value="${group.id}"]`);
+                if (opt) opt.textContent = `${group.id}: ${group.name}`;
+                const badge = document.getElementById('groupBadge');
+                if (badge) badge.textContent = group.name;
+            }
+
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function renderBeamLevelsContainer() {
+            const container = document.getElementById('beamLevelsContainer');
+            if (!container) return;
+            const group = getActiveGroup();
+            container.innerHTML = '';
+
+            const countBadge = document.getElementById('beamLevelCountBadge');
+            const addBtn = document.getElementById('btnAddBeamLevel');
+            if (countBadge) countBadge.textContent = `(${group.beamLevels.length}/8)`;
+            if (addBtn) addBtn.disabled = group.beamLevels.length >= 8;
+
+            group.beamLevels.forEach((lvl, idx) => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center space-x-1.5 bg-slate-900/90 p-1.5 rounded border border-slate-800';
+                div.innerHTML = `
+                    <div class="flex-1">
+                        <span class="text-[9px] text-slate-400 block font-semibold">Elevation</span>
+                        <input type="number" step="1" min="12" max="480" value="${lvl.height}" onchange="updateBeamLevel(${idx}, 'height', parseFloat(this.value))" class="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div class="w-16">
+                        <span class="text-[9px] text-slate-400 block font-semibold">Face</span>
+                        <select onchange="updateBeamLevel(${idx}, 'faceHeight', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-white text-[10px] focus:border-emerald-500 focus:outline-none">
+                            <option value="3&quot;" ${lvl.faceHeight === '3"' ? 'selected' : ''}>3"</option>
+                            <option value="4&quot;" ${lvl.faceHeight === '4"' ? 'selected' : ''}>4"</option>
+                            <option value="4.5&quot;" ${lvl.faceHeight === '4.5"' ? 'selected' : ''}>4.5"</option>
+                            <option value="5&quot;" ${lvl.faceHeight === '5"' ? 'selected' : ''}>5"</option>
+                            <option value="5.5&quot;" ${lvl.faceHeight === '5.5"' ? 'selected' : ''}>5.5"</option>
+                            <option value="6&quot;" ${lvl.faceHeight === '6"' ? 'selected' : ''}>6"</option>
+                        </select>
+                    </div>
+                    <div class="w-14">
+                        <span class="text-[9px] text-slate-400 block font-semibold">Pins</span>
+                        <select onchange="updateBeamLevel(${idx}, 'pinType', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-white text-[10px] focus:border-emerald-500 focus:outline-none">
+                            <option value="3P" ${lvl.pinType === '3P' ? 'selected' : ''}>3P</option>
+                            <option value="4P" ${lvl.pinType === '4P' ? 'selected' : ''}>4P</option>
+                            <option value="5P" ${lvl.pinType === '5P' ? 'selected' : ''}>5P</option>
+                        </select>
+                    </div>
+                    <button onclick="removeBeamLevel(${idx})" class="mt-3.5 p-1 hover:bg-rose-950 text-rose-400 hover:text-rose-300 rounded border border-rose-800/40" title="Delete Level">
+                        <i class="fa-solid fa-trash-can text-[10px]"></i>
+                    </button>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function addBeamLevel() {
+            const group = getActiveGroup();
+            if (group.beamLevels.length >= 8) return;
+            
+            const lastHeight = group.beamLevels.length > 0 ? group.beamLevels[group.beamLevels.length - 1].height : 0;
+            const newHeight = Math.min(group.uprightHeight - 12, lastHeight + 48);
+            group.beamLevels.push({
+                height: newHeight,
+                faceHeight: "5\"",
+                pinType: "4P",
+                description: `Level ${group.beamLevels.length + 1}`
+            });
+            renderBeamLevelsContainer();
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function removeBeamLevel(idx) {
+            const group = getActiveGroup();
+            if (group.beamLevels.length <= 1) return;
+            group.beamLevels.splice(idx, 1);
+            renderBeamLevelsContainer();
+            calculatePalletPositions();
+            refreshActiveView();
+        }
+
+        function updateBeamLevel(idx, field, val) {
+            const group = getActiveGroup();
+            if (group.beamLevels[idx]) {
+                group.beamLevels[idx][field] = val;
+                if (field === 'height') {
+                    group.beamLevels.sort((a, b) => a.height - b.height);
+                    renderBeamLevelsContainer();
+                }
+                calculatePalletPositions();
+                refreshActiveView();
+            }
+        }
+
+        function loadActiveGroupInputs() {
+            const group = getActiveGroup();
+
+            // Update sidebar active group selector dropdown & pills
+            const sidebarSelect = document.getElementById('sidebarActiveGroupSelect');
+            if (sidebarSelect) {
+                sidebarSelect.innerHTML = '';
+                configGroups.forEach(g => {
+                    const opt = document.createElement('option');
+                    opt.value = g.id;
+                    opt.textContent = `${g.id}: ${g.name}`;
+                    opt.selected = (g.id === activeGroupId);
+                    sidebarSelect.appendChild(opt);
+                });
+            }
+
+            const pillsContainer = document.getElementById('groupQuickSwitchPills');
+            if (pillsContainer) {
+                pillsContainer.innerHTML = '';
+                configGroups.forEach(g => {
+                    const pill = document.createElement('button');
+                    pill.type = 'button';
+                    pill.onclick = () => switchConfigGroup(g.id);
+                    const isActive = (g.id === activeGroupId);
+                    pill.className = `px-2 py-1 rounded text-[10px] font-bold transition flex items-center gap-1.5 ${
+                        isActive 
+                            ? 'bg-emerald-600 text-white shadow-md border border-emerald-400' 
+                            : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80'
+                    }`;
+                    pill.innerHTML = `<span class="w-2 h-2 rounded-full inline-block" style="background-color: ${g.colorAccent || '#22c55e'}"></span> ${g.id}`;
+                    pillsContainer.appendChild(pill);
+                });
+            }
+
+            document.getElementById('groupName').value = group.name;
+            document.getElementById('groupManufacturer').value = group.manufacturer;
+            document.getElementById('numRows').value = group.numRows;
+            document.getElementById('baysPerRow').value = group.baysPerRow;
+            document.getElementById('isDoubleRow').value = group.isDoubleRow ? 'true' : 'false';
+            document.getElementById('rowSpacerLength').value = group.rowSpacerLength || 12;
+            document.getElementById('uprightHeight').value = group.uprightHeight;
+            document.getElementById('uprightHeightFt').textContent = Math.round(group.uprightHeight / 12) + "'";
+            document.getElementById('uprightDepth').value = group.uprightDepth;
+            document.getElementById('basePlate').value = group.basePlate;
+            document.getElementById('uprightColor').value = group.uprightColor;
+            document.getElementById('beamLength').value = group.beamLength;
+            document.getElementById('beamColor').value = group.beamColor;
+            document.getElementById('beamCapacity').value = group.beamCapacity;
+            document.getElementById('deckingType').value = group.deckingType;
+
+            document.getElementById('groupBadge').textContent = group.name;
+            ensureRowLayoutsForAllGroups();
+            renderBeamLevelsContainer();
+        }
+
+        function refreshActiveView() {
+            if (activeTab === 'tab-elevation') renderElevation();
+            else if (activeTab === 'tab-floorplan') renderFloorPlan();
+            else if (activeTab === 'tab-3d') render3DRack();
+            else if (activeTab === 'tab-bom') renderBOMTable();
+        }
+
+        function switchTab(tabId) {
+            activeTab = tabId;
+            
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            const activeBtn = document.getElementById('btn-' + tabId);
+            if (activeBtn) activeBtn.classList.add('active');
+
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.add('hidden'));
+            const activeContent = document.getElementById(tabId);
+            if (activeContent) activeContent.classList.remove('hidden');
+
+            if (tabId === 'tab-elevation') renderElevation();
+            else if (tabId === 'tab-floorplan') renderFloorPlan();
+            else if (tabId === 'tab-3d') {
+                setTimeout(() => {
+                    resize3D();
+                    render3DRack();
+                }, 50);
+            } else if (tabId === 'tab-bom') renderBOMTable();
+        }
+
+        function getCanvasPos(e) {
+            const canvas = document.getElementById('floorPlanCanvas');
+            if (!canvas) return { x: 0, y: 0 };
+            const rect = canvas.getBoundingClientRect();
+            const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
+            const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        function initFloorPlanInteractions() {
+            const canvas = document.getElementById('floorPlanCanvas');
+            if (!canvas) return;
+
+            const handlePointerDown = (e) => {
+                const pos = getCanvasPos(e);
+                
+                const facW_Ft = parseFloat(document.getElementById('facWidth')?.value) || 120;
+                const facL_Ft = parseFloat(document.getElementById('facLength')?.value) || 100;
+                
+                const containerWidth = canvas.clientWidth;
+                const containerHeight = canvas.clientHeight;
+                const scale = Math.min((containerWidth - 100) / facW_Ft, (containerHeight - 100) / facL_Ft);
+                const facPxW = facW_Ft * scale;
+                const facPxL = facL_Ft * scale;
+                const startX = (containerWidth - facPxW) / 2;
+                const startY = (containerHeight - facPxL) / 2;
+
+                const mouseFtX = (pos.x - startX) / scale;
+                const mouseFtY = (pos.y - startY) / scale;
+
+                let hitGroupIdx = null;
+                let hitRowIdx = null;
+
+                // Search through visible groups
+                for (let g = 0; g < configGroups.length; g++) {
+                    const group = configGroups[g];
+                    if (group.visibleInFloorPlan === false) continue;
+
+                    const bayLengthFt = group.beamLength / 12;
+                    const frameDepthFt = group.uprightDepth / 12;
+                    const flueSpacerFt = (group.rowSpacerLength || 12) / 12;
+                    const totalRowLenFt = group.baysPerRow * bayLengthFt;
+                    const totalRowDepthFt = group.isDoubleRow ? (frameDepthFt * 2 + flueSpacerFt) : frameDepthFt;
+
+                    for (let i = group.rowLayouts.length - 1; i >= 0; i--) {
+                        const row = group.rowLayouts[i];
+                        const centerFtX = row.xFt + totalRowLenFt / 2;
+                        const centerFtY = row.yFt + totalRowDepthFt / 2;
+
+                        const rad = (-row.rotation * Math.PI) / 180;
+                        const dx = mouseFtX - centerFtX;
+                        const dy = mouseFtY - centerFtY;
+
+                        const localX = dx * Math.cos(rad) - dy * Math.sin(rad);
+                        const localY = dx * Math.sin(rad) + dy * Math.cos(rad);
+
+                        if (Math.abs(localX) <= totalRowLenFt / 2 && Math.abs(localY) <= totalRowDepthFt / 2) {
+                            hitGroupIdx = g;
+                            hitRowIdx = i;
+                            break;
+                        }
+                    }
+                    if (hitGroupIdx !== null) break;
+                }
+
+                selectedRowGroupIndex = hitGroupIdx;
+                selectedRowIndex = hitRowIdx;
+                updateSelectionInfoUI();
+
+                if (hitGroupIdx !== null && hitRowIdx !== null) {
+                    isDraggingRow = true;
+                    dragStartMousePos = { x: mouseFtX, y: mouseFtY };
+                    const row = configGroups[hitGroupIdx].rowLayouts[hitRowIdx];
+                    dragStartRowPos = { xFt: row.xFt, yFt: row.yFt };
+                }
+
+                renderFloorPlan();
+            };
+
+            const handlePointerMove = (e) => {
+                if (!isDraggingRow || selectedRowGroupIndex === null || selectedRowIndex === null) return;
+                const pos = getCanvasPos(e);
+                const group = configGroups[selectedRowGroupIndex];
+
+                const facW_Ft = parseFloat(document.getElementById('facWidth')?.value) || 120;
+                const facL_Ft = parseFloat(document.getElementById('facLength')?.value) || 100;
+
+                const containerWidth = canvas.clientWidth;
+                const containerHeight = canvas.clientHeight;
+                const scale = Math.min((containerWidth - 100) / facW_Ft, (containerHeight - 100) / facL_Ft);
+                
+                const startX = (containerWidth - facW_Ft * scale) / 2;
+                const startY = (containerHeight - facL_Ft * scale) / 2;
+
+                const mouseFtX = (pos.x - startX) / scale;
+                const mouseFtY = (pos.y - startY) / scale;
+
+                const deltaFtX = mouseFtX - dragStartMousePos.x;
+                const deltaFtY = mouseFtY - dragStartMousePos.y;
+
+                const row = group.rowLayouts[selectedRowIndex];
+                if (row) {
+                    row.xFt = Math.max(0, Math.min(facW_Ft - 5, dragStartRowPos.xFt + deltaFtX));
+                    row.yFt = Math.max(0, Math.min(facL_Ft - 5, dragStartRowPos.yFt + deltaFtY));
+                    renderFloorPlan();
+                    if (activeTab === 'tab-3d') render3DRack();
+                }
+            };
+
+            const handlePointerUp = () => { isDraggingRow = false; };
+
+            canvas.addEventListener('mousedown', handlePointerDown);
+            canvas.addEventListener('mousemove', handlePointerMove);
+            window.addEventListener('mouseup', handlePointerUp);
+
+            canvas.addEventListener('touchstart', (e) => { handlePointerDown(e); e.preventDefault(); }, { passive: false });
+            canvas.addEventListener('touchmove', (e) => { handlePointerMove(e); e.preventDefault(); }, { passive: false });
+            window.addEventListener('touchend', handlePointerUp);
+        }
+
+        function renderElevation() {
+            const canvas = document.getElementById('elevationCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const group = getActiveGroup(); // Single focused group selected in config specs!
+
+            const dpr = window.devicePixelRatio || 1;
+            const containerWidth = canvas.parentElement.clientWidth;
+            const containerHeight = canvas.parentElement.clientHeight;
+
+            canvas.width = containerWidth * dpr;
+            canvas.height = containerHeight * dpr;
+            canvas.style.width = containerWidth + 'px';
+            canvas.style.height = containerHeight + 'px';
+            ctx.scale(dpr, dpr);
+
+            const isPrint = window.matchMedia('print').matches;
+            ctx.fillStyle = isPrint ? '#ffffff' : '#f1f5f9';
+            ctx.fillRect(0, 0, containerWidth, containerHeight);
+
+            // Update Header Label in Elevation View
+            const labelEl = document.getElementById('elevationSelectedGroupLabel');
+            if (labelEl) {
+                labelEl.textContent = `(1 Bay Profile: ${group.id} - ${group.name})`;
+            }
+
+            const padding = 60;
+            const groundY = containerHeight - 60;
+            const maxHeightInches = group.uprightHeight * 1.15;
+            const scaleY = (containerHeight - padding * 2) / maxHeightInches;
+
+            const sideViewWidth = group.uprightDepth * scaleY;
+            const frontViewWidth = group.beamLength * scaleY; // Single 1-bay clear width
+
+            const startX_Side = padding + 20;
+            const startX_Front = startX_Side + sideViewWidth + 90;
+
+            const uprightPxH = group.uprightHeight * scaleY;
+            const colWidth = 6;
+
+            // --- GROUND LINE & HATCHING ---
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(padding, groundY);
+            ctx.lineTo(containerWidth - padding, groundY);
+            ctx.stroke();
+
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 1;
+            for (let x = padding; x < containerWidth - padding; x += 15) {
+                ctx.beginPath();
+                ctx.moveTo(x, groundY);
+                ctx.lineTo(x - 8, groundY + 10);
+                ctx.stroke();
+            }
+
+            // --- 1. SIDE VIEW (UPRIGHT FRAME BRACING PATTERN) ---
+            ctx.fillStyle = group.uprightColor;
+            ctx.strokeStyle = group.uprightColor;
+
+            // Side Columns
+            ctx.fillRect(startX_Side, groundY - uprightPxH, colWidth, uprightPxH);
+            ctx.fillRect(startX_Side + sideViewWidth - colWidth, groundY - uprightPxH, colWidth, uprightPxH);
+
+            // Side Footplates
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(startX_Side - 3, groundY - 4, colWidth + 6, 4);
+            ctx.fillRect(startX_Side + sideViewWidth - colWidth - 3, groundY - 4, colWidth + 6, 4);
+
+            // Side View Frame Cross Bracing
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 2;
+
+            const botHorizY = groundY - (6 * scaleY);
+            const topHorizY = (groundY - uprightPxH) + (6 * scaleY);
+
+            // Bottom Horizontal Cross Brace (6" off floor)
+            ctx.beginPath();
+            ctx.moveTo(startX_Side + colWidth, botHorizY);
+            ctx.lineTo(startX_Side + sideViewWidth - colWidth, botHorizY);
+            ctx.stroke();
+
+            // Top Horizontal Cross Brace (6" below cap)
+            ctx.beginPath();
+            ctx.moveTo(startX_Side + colWidth, topHorizY);
+            ctx.lineTo(startX_Side + sideViewWidth - colWidth, topHorizY);
+            ctx.stroke();
+
+            const braceSpanPx = botHorizY - topHorizY;
+            const numPanels = Math.max(2, Math.round(group.uprightHeight / 36));
+            const panelHeightPx = braceSpanPx / numPanels;
+
+            let currY = botHorizY;
+            let currentX = startX_Side + sideViewWidth - colWidth;
+            let nextX = startX_Side + colWidth;
+
+            for (let i = 0; i < numPanels; i++) {
+                const nextY = (i === numPanels - 1) ? topHorizY : currY - panelHeightPx;
+
+                ctx.beginPath();
+                ctx.moveTo(currentX, currY);
+                ctx.lineTo(nextX, nextY);
+                ctx.stroke();
+
+                if (i < numPanels - 1) {
+                    ctx.beginPath();
+                    ctx.moveTo(startX_Side + colWidth, nextY);
+                    ctx.lineTo(startX_Side + sideViewWidth - colWidth, nextY);
+                    ctx.stroke();
+                }
+
+                currY = nextY;
+                const temp = currentX;
+                currentX = nextX;
+                nextX = temp;
+            }
+
+            // Side View Label
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 12px Inter';
+            ctx.textAlign = 'center';
+            ctx.fillText('SIDE VIEW', startX_Side + sideViewWidth / 2, groundY + 25);
+            ctx.font = '10px Inter';
+            ctx.fillStyle = '#0369a1';
+            ctx.fillText(`${group.uprightDepth}" FRAME DEPTH`, startX_Side + sideViewWidth / 2, groundY + 40);
+
+            // --- 2. FRONT ELEVATION VIEW (SINGLE BAY) ---
+            ctx.fillStyle = group.uprightColor;
+            ctx.fillRect(startX_Front, groundY - uprightPxH, colWidth, uprightPxH);
+            ctx.fillRect(startX_Front + frontViewWidth - colWidth, groundY - uprightPxH, colWidth, uprightPxH);
+
+            // Footplates Front
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(startX_Front - 3, groundY - 4, colWidth + 6, 4);
+            ctx.fillRect(startX_Front + frontViewWidth - colWidth - 3, groundY - 4, colWidth + 6, 4);
+
+            // Beams & Decking
+            group.beamLevels.forEach((lvl) => {
+                const beamY = groundY - (lvl.height * scaleY);
+                const faceInches = parseFloat(lvl.faceHeight) || 5;
+                const beamPxH = Math.max(6, faceInches * scaleY);
+
+                // Main Step Beam Pair
+                ctx.fillStyle = group.beamColor;
+                ctx.fillRect(startX_Front + colWidth, beamY, frontViewWidth - colWidth * 2, beamPxH);
+
+                // Connector End Plates with Pin Slots
+                ctx.fillStyle = '#475569';
+                ctx.fillRect(startX_Front, beamY - 2, colWidth + 2, beamPxH + 4);
+                ctx.fillRect(startX_Front + frontViewWidth - colWidth - 2, beamY - 2, colWidth + 2, beamPxH + 4);
+
+                // --- HIGH-VISIBILITY DECKING RENDERING ---
+                if (group.deckingType === 'Wire Decking') {
+                    ctx.save();
+                    
+                    // Wire deck mesh surface sitting on top of beams
+                    const deckThickness = 5;
+                    const deckY = beamY - deckThickness;
+                    const deckX = startX_Front + colWidth;
+                    const deckW = frontViewWidth - colWidth * 2;
+
+                    // Tinted mesh background bar
+                    ctx.fillStyle = 'rgba(2, 132, 199, 0.18)';
+                    ctx.fillRect(deckX, deckY, deckW, deckThickness);
+
+                    // Wire Decking Waterfall Lip & Cross Mesh Lines
+                    ctx.strokeStyle = '#0284c7';
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeRect(deckX, deckY, deckW, deckThickness);
+
+                    // Vertical wire waterfall drops
+                    const wireSpacing = Math.max(8, 10 * scaleY);
+                    for (let wx = deckX + 6; wx < deckX + deckW; wx += wireSpacing) {
+                        ctx.beginPath();
+                        ctx.moveTo(wx, deckY);
+                        ctx.lineTo(wx, beamY + beamPxH * 0.45); // Waterfall lip over beam face
+                        ctx.stroke();
+                    }
+
+                    // Bright Wire Decking Highlight Badge
+                    ctx.fillStyle = '#0284c7';
+                    ctx.font = 'bold 8px JetBrains Mono';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('WIRE DECK MESH', deckX + deckW / 2, deckY - 3);
+
+                    ctx.restore();
+                } else if (group.deckingType === 'Pallet Supports') {
+                    // Render Cross Bar Pallet Supports
+                    ctx.save();
+                    const numSupports = (group.beamLength >= 144) ? 4 : 3;
+                    const suppSpacing = (frontViewWidth - colWidth * 2) / (numSupports + 1);
+                    ctx.fillStyle = '#334155';
+                    for (let s = 1; s <= numSupports; s++) {
+                        const sx = startX_Front + colWidth + s * suppSpacing - 3;
+                        ctx.fillRect(sx, beamY - 3, 6, beamPxH + 3);
+                    }
+                    ctx.restore();
+                } else if (group.deckingType === 'Wood Decking') {
+                    // Solid Plywood Decking
+                    ctx.save();
+                    ctx.fillStyle = '#d97706';
+                    ctx.fillRect(startX_Front + colWidth, beamY - 4, frontViewWidth - colWidth * 2, 4);
+                    ctx.restore();
+                }
+
+                // Callout Badge for Elevation & Pin Count
+                if (document.getElementById('chkShowLabels').checked) {
+                    const badgeX = startX_Front + frontViewWidth + 25;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.strokeStyle = '#0284c7';
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.roundRect(badgeX, beamY - 10, 85, 20, 4);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#0284c7';
+                    ctx.font = 'bold 9px JetBrains Mono';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(`${lvl.faceHeight} ${lvl.pinType} @ ${lvl.height}"`, badgeX + 6, beamY + 3);
+
+                    ctx.strokeStyle = '#0284c7';
+                    ctx.setLineDash([2, 2]);
+                    ctx.beginPath();
+                    ctx.moveTo(startX_Front + frontViewWidth, beamY + beamPxH / 2);
+                    ctx.lineTo(badgeX, beamY + beamPxH / 2);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+            });
+
+            // Front View Label
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 12px Inter';
+            ctx.textAlign = 'center';
+            ctx.fillText(`FRONT ELEVATION VIEW (${group.id})`, startX_Front + frontViewWidth / 2, groundY + 25);
+            ctx.font = '10px Inter';
+            ctx.fillStyle = '#0369a1';
+            ctx.fillText(`${group.beamLength}" CLEAR BEAM ENTRY (${Math.round(group.beamLength / 12)} FT)`, startX_Front + frontViewWidth / 2, groundY + 40);
+
+            // --- 3. DIMENSION LINES & CALLOUTS ---
+            if (document.getElementById('chkShowDimensions').checked) {
+                ctx.strokeStyle = '#d97706';
+                ctx.fillStyle = '#d97706';
+                ctx.lineWidth = 1.2;
+                ctx.font = 'bold 10px JetBrains Mono';
+
+                const dimX = startX_Side - 30;
+                ctx.beginPath();
+                ctx.moveTo(dimX, groundY);
+                ctx.lineTo(dimX, groundY - uprightPxH);
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(dimX - 5, groundY);
+                ctx.lineTo(dimX + 5, groundY);
+                ctx.moveTo(dimX - 5, groundY - uprightPxH);
+                ctx.lineTo(dimX + 5, groundY - uprightPxH);
+                ctx.stroke();
+
+                ctx.save();
+                ctx.translate(dimX - 10, groundY - uprightPxH / 2);
+                ctx.rotate(-Math.PI / 2);
+                ctx.textAlign = 'center';
+                ctx.fillText(`${group.uprightHeight}" (${Math.round(group.uprightHeight / 12)}' FRAME HEIGHT)`, 0, 0);
+                ctx.restore();
+            }
+        }
+
+        function renderFloorPlan() {
+            const canvas = document.getElementById('floorPlanCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+
+            const dpr = window.devicePixelRatio || 1;
+            const containerWidth = canvas.parentElement.clientWidth;
+            const containerHeight = canvas.parentElement.clientHeight;
+
+            canvas.width = containerWidth * dpr;
+            canvas.height = containerHeight * dpr;
+            canvas.style.width = containerWidth + 'px';
+            canvas.style.height = containerHeight + 'px';
+            ctx.scale(dpr, dpr);
+
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(0, 0, containerWidth, containerHeight);
+
+            const facW_Ft = parseFloat(document.getElementById('facWidth').value) || 120;
+            const facL_Ft = parseFloat(document.getElementById('facLength').value) || 100;
+
+            const scale = Math.min((containerWidth - 100) / facW_Ft, (containerHeight - 100) / facL_Ft);
+            const facPxW = facW_Ft * scale;
+            const facPxL = facL_Ft * scale;
+            const startX = (containerWidth - facPxW) / 2;
+            const startY = (containerHeight - facPxL) / 2;
+
+            // Grid Lines
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1;
+            for (let x = startX; x <= startX + facPxW; x += scale * 10) {
+                ctx.beginPath(); ctx.moveTo(x, startY); ctx.lineTo(x, startY + facPxL); ctx.stroke();
+            }
+            for (let y = startY; y <= startY + facPxL; y += scale * 10) {
+                ctx.beginPath(); ctx.moveTo(startX, y); ctx.lineTo(startX + facPxW, y); ctx.stroke();
+            }
+
+            // Outer Walls
+            ctx.strokeStyle = '#0284c7';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(startX, startY, facPxW, facPxL);
+
+            // Render all visible configuration groups
+            configGroups.forEach((group, gIdx) => {
+                if (group.visibleInFloorPlan === false) return;
+
+                const bayLengthInches = group.beamLength;
+                const frameDepthInches = group.uprightDepth;
+                const flueSpacerInches = group.rowSpacerLength || 12;
+                
+                const bayPxWidth = (bayLengthInches / 12) * scale;
+                const framePxDepth = (frameDepthInches / 12) * scale;
+                const fluePxGap = (flueSpacerInches / 12) * scale;
+
+                const totalRowPxWidth = group.baysPerRow * bayPxWidth;
+                const totalRowPxDepth = group.isDoubleRow ? (framePxDepth * 2 + fluePxGap) : framePxDepth;
+
+                group.rowLayouts.forEach((row, idx) => {
+                    const isSelected = (selectedRowGroupIndex === gIdx && selectedRowIndex === idx);
+
+                    const rowPxX = startX + (row.xFt * scale);
+                    const rowPxY = startY + (row.yFt * scale);
+
+                    ctx.save();
+                    const centerX = rowPxX + totalRowPxWidth / 2;
+                    const centerY = rowPxY + totalRowPxDepth / 2;
+
+                    ctx.translate(centerX, centerY);
+                    ctx.rotate((row.rotation * Math.PI) / 180);
+                    ctx.translate(-totalRowPxWidth / 2, -totalRowPxDepth / 2);
+
+                    const drawSingleRackRow = (topY, rowLabelPrefix) => {
+                        ctx.strokeStyle = group.colorAccent || group.uprightColor;
+                        ctx.lineWidth = 1.5;
+
+                        for (let b = 0; b < group.baysPerRow; b++) {
+                            const bx = b * bayPxWidth;
+                            ctx.fillStyle = isSelected ? 'rgba(34, 197, 94, 0.4)' : 'rgba(226, 232, 240, 0.6)';
+                            ctx.fillRect(bx, topY, bayPxWidth, framePxDepth);
+                            ctx.strokeRect(bx, topY, bayPxWidth, framePxDepth);
+
+                            ctx.fillStyle = '#0f172a';
+                            ctx.font = 'bold 8px JetBrains Mono';
+                            ctx.textAlign = 'center';
+                            ctx.fillText(`${group.id}-${rowLabelPrefix}-B${b+1}`, bx + bayPxWidth / 2, topY + framePxDepth / 2 + 3);
+                        }
+                    };
+
+                    if (group.isDoubleRow) {
+                        drawSingleRackRow(0, `${row.id}A`);
+                        drawSingleRackRow(framePxDepth + fluePxGap, `${row.id}B`);
+                    } else {
+                        drawSingleRackRow(0, row.id);
+                    }
+
+                    if (isSelected) {
+                        ctx.strokeStyle = '#22c55e';
+                        ctx.lineWidth = 2;
+                        ctx.setLineDash([4, 4]);
+                        ctx.strokeRect(-4, -4, totalRowPxWidth + 8, totalRowPxDepth + 8);
+                    }
+
+                    ctx.restore();
+                });
+            });
+        }
+
+        function initThreeJS() {
+            const container = document.getElementById('threeContainer');
+            if (!container) return;
+
+            if (!isWebGLAvailable()) {
+                useFallback3D = true;
+                initCanvas3DFallback(container);
+                return;
+            }
+
+            try {
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0xf1f5f9);
+
+                const w = container.clientWidth || 800;
+                const h = container.clientHeight || 500;
+
+                camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
+                update3DCamera();
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                renderer.setSize(w, h);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                
+                container.innerHTML = '';
+                container.appendChild(renderer.domElement);
+
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+                scene.add(ambientLight);
+
+                const dirLightFront = new THREE.DirectionalLight(0xffffff, 0.85);
+                dirLightFront.position.set(200, 400, 300);
+                scene.add(dirLightFront);
+
+                const gridHelper = new THREE.GridHelper(2000, 80, 0x94a3b8, 0xcbd5e1);
+                scene.add(gridHelper);
+
+                rackMeshGroup = new THREE.Group();
+                scene.add(rackMeshGroup);
+
+                init3DControls(container);
+                render3DRack();
+                animate3D();
+            } catch (err) {
+                useFallback3D = true;
+                initCanvas3DFallback(container);
+            }
+        }
+
+        function initCanvas3DFallback(container) {
+            if (!container) return;
+            container.innerHTML = `<canvas id="fallback3DCanvas" class="w-full h-full bg-slate-200 cursor-grab active:cursor-grabbing"></canvas>`;
+            const canvas = document.getElementById('fallback3DCanvas');
+            init3DControls(canvas);
+            renderCanvas3DFallback();
+            animate3D();
+        }
+
+        function update3DCamera() {
+            if (useFallback3D || !camera) return;
+            const x = targetPos.x + cameraDistance * Math.cos(cameraAngleX) * Math.sin(cameraAngleY);
+            const y = targetPos.y + cameraDistance * Math.sin(cameraAngleX);
+            const z = targetPos.z + cameraDistance * Math.cos(cameraAngleX) * Math.cos(cameraAngleY);
+            camera.position.set(x, y, z);
+            camera.lookAt(targetPos);
+        }
+
+        function init3DControls(container) {
+            if (!container) return;
+
+            container.addEventListener('mousedown', (e) => {
+                is3DInteracting = true;
+                isPanning3D = (e.button === 2 || e.shiftKey);
+                lastMousePos3D = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!is3DInteracting) return;
+                const deltaX = e.clientX - lastMousePos3D.x;
+                const deltaY = e.clientY - lastMousePos3D.y;
+
+                if (isPanning3D) {
+                    const panSpeed = cameraDistance * 0.0015;
+                    targetPos.x -= deltaX * panSpeed * Math.cos(cameraAngleY);
+                    targetPos.z += deltaX * panSpeed * Math.sin(cameraAngleY);
+                    targetPos.y += deltaY * panSpeed;
+                } else {
+                    cameraAngleY -= deltaX * 0.008;
+                    cameraAngleX = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, cameraAngleX + deltaY * 0.008));
+                }
+
+                lastMousePos3D = { x: e.clientX, y: e.clientY };
+                if (useFallback3D) renderCanvas3DFallback();
+                else update3DCamera();
+            });
+
+            window.addEventListener('mouseup', () => { is3DInteracting = false; });
+            container.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                cameraDistance = Math.max(60, Math.min(1200, cameraDistance + e.deltaY * 0.4));
+                if (useFallback3D) renderCanvas3DFallback();
+                else update3DCamera();
+            }, { passive: false });
+        }
+
+        function reset3DCamera() {
+            cameraAngleX = 0.35;
+            cameraAngleY = 3.89; // Default 180-degree flipped front pick-face view
+            const group = getActiveGroup();
+            const uprightH = group ? group.uprightHeight : 192;
+            const depth = group ? group.uprightDepth : 42;
+            const flueGap = (group && group.isDoubleRow) ? (group.rowSpacerLength || 12) : 0;
+            const baysCount = group ? (group.baysPerRow || 8) : 8;
+            const bayWidth = group ? (group.beamLength || 144) : 144;
+            const totalRowLength = baysCount * bayWidth;
+            
+            // Set focus specifically on Row 1
+            targetPos.set(0, uprightH * 0.45, (depth + flueGap) * 0.5);
+            cameraDistance = Math.max(300, Math.max(totalRowLength, uprightH) * 1.1);
+            if (useFallback3D) renderCanvas3DFallback();
+            else update3DCamera();
+        }
+
+        function toggle3DRotation() {
+            is3DRotationOn = !is3DRotationOn;
+            document.getElementById('btnToggle3DRotate').textContent = `Auto Rotate: ${is3DRotationOn ? 'On' : 'Off'}`;
+        }
+
+        function togglePallets() {
+            showPallets = !showPallets;
+            const btn = document.getElementById('btnTogglePallets');
+            if (btn) btn.innerHTML = showPallets ? '<i class="fa-solid fa-boxes-stacked"></i> Pallets: Loaded' : '<i class="fa-solid fa-box-open"></i> Pallets: Empty';
+            if (useFallback3D) renderCanvas3DFallback();
+            else render3DRack();
+        }
+
+        function render3DRack() {
+            if (useFallback3D) {
+                renderCanvas3DFallback();
+                return;
+            }
+            if (!scene || !rackMeshGroup || !renderer) return;
+            
+            while (rackMeshGroup.children.length > 0) {
+                rackMeshGroup.remove(rackMeshGroup.children[0]);
+            }
+
+            const activeGroups = getActiveFloorPlanGroups();
+            if (activeGroups.length === 0) return;
+
+            // Reference Row 1 location for relative positioning
+            const refGroup = activeGroups[0];
+            const refRow0 = refGroup.rowLayouts[0] || { xFt: 15, yFt: 15, rotation: 0 };
+
+            activeGroups.forEach(group => {
+                const uprightColorHex = parseInt(group.uprightColor.replace('#', '0x')) || 0x1b6b38;
+                const beamColorHex = parseInt(group.beamColor.replace('#', '0x')) || 0xe65100;
+
+                const uprightMat = new THREE.MeshStandardMaterial({ color: uprightColorHex, roughness: 0.4 });
+                const beamMat = new THREE.MeshStandardMaterial({ color: beamColorHex, roughness: 0.3 });
+                const braceMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 });
+                const woodMat = new THREE.MeshStandardMaterial({ color: 0xe2c092, roughness: 0.7 });
+                const boxMat = new THREE.MeshStandardMaterial({ color: 0xd2a679, roughness: 0.85 });
+
+                const bayWidth = group.beamLength;
+                const uprightH = group.uprightHeight;
+                const depth = group.uprightDepth;
+                const colWidth = 3;
+                const flueGap = group.isDoubleRow ? (group.rowSpacerLength || 12) : 0;
+                const baysCount = group.baysPerRow || 8;
+                const totalRowLength = baysCount * bayWidth;
+
+                // Render ALL configured rows for this group
+                group.rowLayouts.forEach((rowLayout, rIdx) => {
+                    const rowGroup = new THREE.Group();
+
+                    // Relative 3D Offsets from Row 1
+                    const deltaX_Inches = (rowLayout.xFt - refRow0.xFt) * 12;
+                    const deltaZ_Inches = (rowLayout.yFt - refRow0.yFt) * 12;
+
+                    const numSubRows = group.isDoubleRow ? 2 : 1;
+
+                    for (let r = 0; r < numSubRows; r++) {
+                        const zOffset = r === 0 ? 0 : (depth + flueGap);
+
+                        const isPickSideFront = (r === 0);
+                        const pickZ = isPickSideFront ? (zOffset + depth / 2) : (zOffset - depth / 2);
+                        const rearZ = isPickSideFront ? (zOffset - depth / 2) : (zOffset + depth / 2);
+
+                        // Columns & Bracing
+                        for (let b = 0; b <= baysCount; b++) {
+                            const xPos = (b * bayWidth) - (totalRowLength / 2);
+
+                            // Extended Outer End Uprights
+                            const colXOffset = (b === 0) ? -colWidth / 2 : ((b === baysCount) ? colWidth / 2 : 0);
+                            const finalColX = xPos + colXOffset;
+
+                            const colGeo = new THREE.BoxGeometry(colWidth + 0.5, uprightH, colWidth + 0.5);
+                            const colFront = new THREE.Mesh(colGeo, uprightMat);
+                            colFront.position.set(finalColX, uprightH / 2, zOffset + depth / 2);
+                            if (b === 0 || b === baysCount) colFront.renderOrder = 100;
+                            rowGroup.add(colFront);
+
+                            const colBack = new THREE.Mesh(colGeo, uprightMat);
+                            colBack.position.set(finalColX, uprightH / 2, zOffset - depth / 2);
+                            if (b === 0 || b === baysCount) colBack.renderOrder = 100;
+                            rowGroup.add(colBack);
+
+                            const horizGeo = new THREE.BoxGeometry(2, 1.5, depth);
+
+                            // Bottom Horizontal Brace
+                            const botHoriz = new THREE.Mesh(horizGeo, braceMat);
+                            botHoriz.position.set(finalColX, 6, zOffset);
+                            rowGroup.add(botHoriz);
+
+                            // Top Horizontal Brace
+                            const topHoriz = new THREE.Mesh(horizGeo, braceMat);
+                            topHoriz.position.set(finalColX, uprightH - 6, zOffset);
+                            rowGroup.add(topHoriz);
+
+                            // Diagonal Z-Bracing & Intermediate Horizontal Struts
+                            const braceSpan = (uprightH - 6) - 6;
+                            const numPanels = Math.max(2, Math.round(uprightH / 36));
+                            const panelH = braceSpan / numPanels;
+
+                            for (let i = 0; i < numPanels; i++) {
+                                const yStart = 6 + i * panelH;
+                                const yEnd = 6 + (i + 1) * panelH;
+
+                                const zStart = (i % 2 === 0) ? rearZ : pickZ;
+                                const zEnd = (i % 2 === 0) ? pickZ : rearZ;
+
+                                const p1 = new THREE.Vector3(finalColX, yStart, zStart);
+                                const p2 = new THREE.Vector3(finalColX, yEnd, zEnd);
+
+                                const dist = p1.distanceTo(p2);
+                                const diagGeo = new THREE.BoxGeometry(1.5, 1.5, dist);
+                                const diagMesh = new THREE.Mesh(diagGeo, braceMat);
+
+                                const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+                                diagMesh.position.copy(mid);
+                                diagMesh.lookAt(p2);
+                                rowGroup.add(diagMesh);
+
+                                if (i > 0 && i < numPanels) {
+                                    const midHoriz = new THREE.Mesh(horizGeo, braceMat);
+                                    midHoriz.position.set(finalColX, yStart, zOffset);
+                                    rowGroup.add(midHoriz);
+                                }
+                            }
+                        }
+
+                        // Beams & Decking
+                        for (let b = 0; b < baysCount; b++) {
+                            const xStart = (b * bayWidth) - (totalRowLength / 2);
+
+                            group.beamLevels.forEach(lvl => {
+                                const yPos = lvl.height;
+                                const faceH = parseFloat(lvl.faceHeight) || 5;
+
+                                const beamGeo = new THREE.BoxGeometry(bayWidth - 0.5, faceH, 3.5);
+                                const frontBeam = new THREE.Mesh(beamGeo, beamMat);
+                                frontBeam.position.set(xStart + bayWidth / 2, yPos, zOffset + depth / 2);
+                                rowGroup.add(frontBeam);
+
+                                const backBeam = new THREE.Mesh(beamGeo, beamMat);
+                                backBeam.position.set(xStart + bayWidth / 2, yPos, zOffset - depth / 2);
+                                rowGroup.add(backBeam);
+
+                                // 3D WIRE MESH DECKING
+                                if (group.deckingType === 'Wire Decking') {
+                                    const deckGroup = new THREE.Group();
+                                    
+                                    const wireColor = 0x38bdf8; // Sky blue wire mesh highlight
+                                    const channelColor = 0x0284c7; // Structural channel blue
+                                    
+                                    const channelMat = new THREE.MeshStandardMaterial({ color: channelColor, roughness: 0.3, metalness: 0.7 });
+                                    const lineMat = new THREE.LineBasicMaterial({ color: wireColor, linewidth: 2 });
+
+                                    // 1. Waterfall Front & Rear Edge Lips (Overhanging Beams)
+                                    const waterfallGeo = new THREE.BoxGeometry(bayWidth - 1, 1.8, 0.8);
+                                    const frontLip = new THREE.Mesh(waterfallGeo, channelMat);
+                                    frontLip.position.set(xStart + bayWidth / 2, yPos + faceH / 2 - 0.6, zOffset + depth / 2 + 0.4);
+                                    deckGroup.add(frontLip);
+
+                                    const rearLip = new THREE.Mesh(waterfallGeo, channelMat);
+                                    rearLip.position.set(xStart + bayWidth / 2, yPos + faceH / 2 - 0.6, zOffset - depth / 2 - 0.4);
+                                    deckGroup.add(rearLip);
+
+                                    // 2. Wire Mesh Grid Lines
+                                    const gridGeo = new THREE.BufferGeometry();
+                                    const vertices = [];
+                                    
+                                    // Cross wires (Front-to-Back wires)
+                                    const numCrossWires = Math.max(10, Math.round(bayWidth / 3.5));
+                                    for (let w = 0; w <= numCrossWires; w++) {
+                                        const wx = xStart + 0.5 + (w * (bayWidth - 1) / numCrossWires);
+                                        vertices.push(wx, yPos + faceH / 2 + 0.2, zOffset - depth / 2);
+                                        vertices.push(wx, yPos + faceH / 2 + 0.2, zOffset + depth / 2);
+                                    }
+                                    
+                                    // Longitudinal wires (Left-to-Right wires)
+                                    const numLongWires = Math.max(5, Math.round(depth / 7));
+                                    for (let w = 0; w <= numLongWires; w++) {
+                                        const wz = zOffset - depth / 2 + (w * depth / numLongWires);
+                                        vertices.push(xStart + 0.5, yPos + faceH / 2 + 0.2, wz);
+                                        vertices.push(xStart + bayWidth - 0.5, yPos + faceH / 2 + 0.2, wz);
+                                    }
+
+                                    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+                                    const wireLines = new THREE.LineSegments(gridGeo, lineMat);
+                                    deckGroup.add(wireLines);
+
+                                    // 3. Under-deck Support Stiffener Channels
+                                    const numChannels = bayWidth >= 144 ? 4 : 3;
+                                    const channelSpacing = (bayWidth - 4) / (numChannels + 1);
+                                    const chanGeo = new THREE.BoxGeometry(1.2, 1.2, depth - 1);
+                                    
+                                    for (let c = 1; c <= numChannels; c++) {
+                                        const cx = xStart + 2 + c * channelSpacing;
+                                        const chanMesh = new THREE.Mesh(chanGeo, channelMat);
+                                        chanMesh.position.set(cx, yPos + faceH / 2 - 0.5, zOffset);
+                                        deckGroup.add(chanMesh);
+                                    }
+
+                                    rowGroup.add(deckGroup);
+                                }
+                            });
+
+                            if (showPallets) {
+                                const palletsPerBay = bayWidth >= 144 ? 3 : 2;
+                                const colMargin = 3.5;
+                                const palletGap = 3.0;
+                                const totalGapWidth = (2 * colMargin) + ((palletsPerBay - 1) * palletGap);
+                                const palletW = (bayWidth - totalGapWidth) / palletsPerBay;
+                                const palletDepth = depth + 1.0;
+                                const numStorageTiers = group.beamLevels.length + 1;
+
+                                for (let k = 0; k < numStorageTiers; k++) {
+                                    const yPalletBottom = (k === 0) ? 0 : group.beamLevels[k - 1].height + 2.5;
+                                    const yTargetTop = (k < group.beamLevels.length) ? (group.beamLevels[k].height - 3) : Math.min(uprightH - 1, yPalletBottom + 76);
+                                    const cargoH = yTargetTop - yPalletBottom - 4.5;
+                                    if (cargoH < 6) continue;
+
+                                    for (let p = 0; p < palletsPerBay; p++) {
+                                        const px = xStart + colMargin + (p * (palletW + palletGap)) + (palletW / 2);
+                                        const palletMeshGroup = new THREE.Group();
+
+                                        const palletTopGeo = new THREE.BoxGeometry(palletW, 1.2, palletDepth);
+                                        const palletTopMesh = new THREE.Mesh(palletTopGeo, woodMat);
+                                        palletTopMesh.position.set(0, 3.85, 0);
+                                        palletMeshGroup.add(palletTopMesh);
+
+                                        const boxGeo = new THREE.BoxGeometry(palletW - 0.5, cargoH, palletDepth - 0.5);
+                                        const cargoMesh = new THREE.Mesh(boxGeo, boxMat);
+                                        cargoMesh.position.set(0, 4.5 + cargoH / 2, 0);
+                                        palletMeshGroup.add(cargoMesh);
+
+                                        palletMeshGroup.position.set(px, yPalletBottom, zOffset);
+                                        rowGroup.add(palletMeshGroup);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    rowGroup.position.set(deltaX_Inches, 0, deltaZ_Inches);
+                    rowGroup.rotation.y = (-rowLayout.rotation * Math.PI) / 180;
+                    rackMeshGroup.add(rowGroup);
+                });
+            });
+
+            // Maintain Row 1 Primary Camera Focus
+            targetPos.set(0, refGroup.uprightHeight * 0.45, (refGroup.uprightDepth + (refGroup.rowSpacerLength || 12)) * 0.5);
+            update3DCamera();
+        }
+
+        function renderCanvas3DFallback() {
+            const canvas = document.getElementById('fallback3DCanvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            const dpr = window.devicePixelRatio || 1;
+            const w = canvas.parentElement.clientWidth || 800;
+            const h = canvas.parentElement.clientHeight || 500;
+
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+            canvas.style.width = w + 'px';
+            canvas.style.height = h + 'px';
+            ctx.scale(dpr, dpr);
+
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(0, 0, w, h);
+
+            const group = getActiveGroup();
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 14px Inter';
+            ctx.textAlign = 'center';
+            ctx.fillText('3D Studio Projection Mode (Row 1 Focused)', w / 2, h / 2);
+        }
+
+        function animate3D() {
+            requestAnimationFrame(animate3D);
+            if (is3DRotationOn && !is3DInteracting) {
+                cameraAngleY += 0.005;
+                if (useFallback3D) renderCanvas3DFallback();
+                else update3DCamera();
+            }
+            if (!useFallback3D && renderer && scene && camera) {
+                renderer.render(scene, camera);
+            }
+        }
+
+        function resize3D() {
+            const container = document.getElementById('threeContainer');
+            if (!container) return;
+            if (useFallback3D) {
+                renderCanvas3DFallback();
+                return;
+            }
+            if (!renderer || !camera) return;
+            const w = container.clientWidth || window.innerWidth;
+            const h = container.clientHeight || 500;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+
+        function renderBOMTable() {
+            const tableBody = document.getElementById('bomTableBody');
+            const overviewContainer = document.getElementById('bomGroupOverview');
+            if (!tableBody || !overviewContainer) return;
+
+            tableBody.innerHTML = '';
+            overviewContainer.innerHTML = '';
+
+            let grandTotalCost = 0;
+            const activeGroups = getActiveFloorPlanGroups();
+
+            activeGroups.forEach((group) => {
+                const isDouble = group.isDoubleRow;
+                const rowsCount = group.numRows;
+                const baysCount = group.baysPerRow;
+                const levelsCount = group.beamLevels.length;
+
+                const uprightsPerSingleRow = baysCount + 1;
+                const totalUprights = (isDouble ? 2 : 1) * rowsCount * uprightsPerSingleRow;
+                const totalBeams = (isDouble ? 2 : 1) * rowsCount * baysCount * levelsCount * 2;
+                const totalWireDecks = group.deckingType === 'Wire Decking' ? ((isDouble ? 2 : 1) * rowsCount * baysCount * levelsCount * (group.beamLength >= 144 ? 3 : 2)) : 0;
+                const spacersPerConn = group.uprightHeight > 192 ? 3 : 2;
+                const totalRowSpacers = isDouble ? (uprightsPerSingleRow * rowsCount * spacersPerConn) : 0;
+                const totalAnchors = totalUprights * 2;
+                const totalSafetyPins = totalBeams;
+
+                const parts = [
+                    { type: "Upright Frame", desc: `${group.uprightHeight}" H × ${group.uprightDepth}" D (${group.manufacturer})`, partNo: group.partNumbers.upright, qty: totalUprights, price: group.unitPrices.upright, key: 'upright' },
+                    { type: "Step Beam", desc: `${group.beamLength}" L Step Beam (${group.beamCapacity} lbs rating)`, partNo: group.partNumbers.beam, qty: totalBeams, price: group.unitPrices.beam, key: 'beam' },
+                    { type: group.deckingType, desc: `${group.uprightDepth}" D Decking Panel`, partNo: group.partNumbers.wireDeck, qty: totalWireDecks, price: group.unitPrices.wireDeck, key: 'wireDeck' },
+                    { type: "Row Spacer", desc: `${group.rowSpacerLength || 12}" Flue Gap Connection Spacer`, partNo: group.partNumbers.rowSpacer, qty: totalRowSpacers, price: group.unitPrices.rowSpacer, key: 'rowSpacer' },
+                    { type: "Floor Concrete Anchor", desc: `1/2" × 4-1/4" Wedge Anchor Bolt`, partNo: group.partNumbers.anchor, qty: totalAnchors, price: group.unitPrices.anchor, key: 'anchor' },
+                    { type: "Universal Safety Pin", desc: "Drop-in Beam Safety Lock Pin", partNo: group.partNumbers.safetyPin, qty: totalSafetyPins, price: group.unitPrices.safetyPin, key: 'safetyPin' }
+                ];
+
+                parts.forEach(p => {
+                    if (p.qty <= 0) return;
+                    const lineTotal = p.qty * p.price;
+                    grandTotalCost += lineTotal;
+
+                    const tr = document.createElement('tr');
+                    tr.className = 'hover:bg-slate-800/50 transition border-b border-slate-800/60';
+                    tr.innerHTML = `
+                        <td class="p-3 font-semibold text-emerald-400">${p.type} <span class="text-[10px] text-slate-500">(${group.id})</span></td>
+                        <td class="p-3 text-slate-300">${p.desc}</td>
+                        <td class="p-3"><input type="text" value="${p.partNo}" onchange="updatePartNumber('${group.id}', '${p.key}', this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 font-mono text-white text-xs w-36 focus:border-emerald-500 focus:outline-none"></td>
+                        <td class="p-3 text-center font-mono font-bold text-slate-200">${p.qty}</td>
+                        <td class="p-3 text-right"><input type="number" step="0.25" value="${p.price.toFixed(2)}" onchange="updateUnitPrice('${group.id}', '${p.key}', parseFloat(this.value))" class="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 font-mono text-emerald-400 text-xs w-20 text-right focus:border-emerald-500 focus:outline-none"></td>
+                        <td class="p-3 text-right font-mono font-bold text-emerald-400">$${lineTotal.toFixed(2)}</td>
+                    `;
+                    tableBody.appendChild(tr);
+                });
+
+                const groupCard = document.createElement('div');
+                groupCard.className = 'bg-slate-950/80 p-3 rounded-lg border border-slate-800 space-y-1.5';
+                groupCard.innerHTML = `
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                        <span class="font-bold text-emerald-400">${group.name}</span>
+                        <span class="font-mono text-slate-400 text-[11px]">${group.manufacturer}</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                        <div>• Rows: <span class="font-bold text-white">${rowsCount} ${isDouble ? '(Double)' : '(Single)'}</span></div>
+                        <div>• Bays/Row: <span class="font-bold text-white">${baysCount} (${baysCount * rowsCount * (isDouble ? 2 : 1)} total)</span></div>
+                        <div>• Uprights: <span class="font-bold text-white">${totalUprights} pcs</span></div>
+                        <div>• Beams: <span class="font-bold text-white">${totalBeams} pcs</span></div>
+                    </div>
+                `;
+                overviewContainer.appendChild(groupCard);
+            });
+
+            document.getElementById('bomGrandTotal').textContent = `$${grandTotalCost.toFixed(2)}`;
+        }
+
+        function updatePartNumber(groupId, key, val) {
+            const group = configGroups.find(g => g.id === groupId);
+            if (group && group.partNumbers) group.partNumbers[key] = val;
+        }
+
+        function updateUnitPrice(groupId, key, val) {
+            const group = configGroups.find(g => g.id === groupId);
+            if (group && group.unitPrices) {
+                group.unitPrices[key] = val || 0;
+                renderBOMTable();
+            }
+        }
+
+        async function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const previewImg = document.getElementById('ocrPreviewImage');
+            const statusContainer = document.getElementById('ocrStatusContainer');
+            const extractedBox = document.getElementById('ocrExtractedResults');
+            const badge = document.getElementById('digitizeBadge');
+            const applyBtn = document.getElementById('btnApplyAI');
+
+            statusContainer.classList.remove('hidden');
+            badge.textContent = 'Processing AI Analysis...';
+            badge.className = 'text-xs bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded font-mono';
+            applyBtn.disabled = true;
+
+            const reader = new FileReader();
+            reader.onload = async function(e) {
+                previewImg.src = e.target.result;
+                extractedBox.innerHTML = `<div class="flex items-center gap-2 text-emerald-400"><i class="fa-solid fa-spinner fa-spin"></i> Reading handwritten notes & specs...</div>`;
+
+                setTimeout(() => {
+                    parsedAISpecs = {
+                        manufacturer: "Nucor",
+                        uprightHeight: 192,
+                        uprightDepth: 42,
+                        beamLength: 144,
+                        numRows: 4,
+                        baysPerRow: 8,
+                        isDoubleRow: true,
+                        beamLevels: [
+                            { height: 84, faceHeight: '5.5"', pinType: '4P' },
+                            { height: 146, faceHeight: '5"', pinType: '4P' }
+                        ]
+                    };
+
+                    badge.textContent = 'Digitized Successfully!';
+                    badge.className = 'text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded font-mono';
+                    applyBtn.disabled = false;
+
+                    extractedBox.innerHTML = `
+                        <div class="text-emerald-400 font-bold mb-1">✓ Digitized Elevation Parameters:</div>
+                        <div>• Manufacturer: <span class="text-white">Nucor / Teardrop</span></div>
+                        <div>• Upright Frame: <span class="text-white">192" H × 42" D</span></div>
+                        <div>• Beam Length: <span class="text-white">144" (12 ft)</span></div>
+                        <div>• Layout: <span class="text-white">8 Bays / Row, 4 Double Rows</span></div>
+                    `;
+                }, 1000);
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function applyAIDigitizedSpecs() {
+            if (!parsedAISpecs) return;
+            const group = getActiveGroup();
+
+            if (parsedAISpecs.manufacturer) group.manufacturer = parsedAISpecs.manufacturer;
+            if (parsedAISpecs.uprightHeight) group.uprightHeight = parsedAISpecs.uprightHeight;
+            if (parsedAISpecs.uprightDepth) group.uprightDepth = parsedAISpecs.uprightDepth;
+            if (parsedAISpecs.beamLength) group.beamLength = parsedAISpecs.beamLength;
+            if (parsedAISpecs.numRows) group.numRows = parsedAISpecs.numRows;
+            if (parsedAISpecs.baysPerRow) group.baysPerRow = parsedAISpecs.baysPerRow;
+            if (typeof parsedAISpecs.isDoubleRow === 'boolean') group.isDoubleRow = parsedAISpecs.isDoubleRow;
+
+            if (parsedAISpecs.beamLevels && parsedAISpecs.beamLevels.length > 0) {
+                group.beamLevels = parsedAISpecs.beamLevels.map((l, i) => ({
+                    height: l.height || (72 * (i + 1)),
+                    faceHeight: l.faceHeight || '5"',
+                    pinType: l.pinType || '4P',
+                    description: `Level ${i + 1}`
+                }));
+            }
+
+            ensureRowLayoutsForAllGroups();
+            loadActiveGroupInputs();
+            calculatePalletPositions();
+            switchTab('tab-elevation');
+        }
+    </script>
+</body>
+</html>

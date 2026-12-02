@@ -1,0 +1,497 @@
+import { OrbitControls } from "@react-three/drei";
+import { Canvas, useThree } from "@react-three/fiber";
+import { Box, PackageOpen, RotateCcw } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
+import { useActiveGroup, useRackStore } from "@/lib/rack/store";
+import type { ConfigGroup, SafetyElement } from "@/lib/rack/types";
+
+type BoxItem = {
+  position: [number, number, number];
+  scale: [number, number, number];
+  lookAt?: [number, number, number];
+};
+
+const _dummy = new THREE.Object3D();
+
+function InstancedBoxes({
+  items,
+  color,
+  roughness = 0.45,
+  metalness = 0.18,
+}: {
+  items: BoxItem[];
+  color: string;
+  roughness?: number;
+  metalness?: number;
+}) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    items.forEach((item, i) => {
+      _dummy.position.set(...item.position);
+      _dummy.scale.set(...item.scale);
+      if (item.lookAt) {
+        _dummy.lookAt(item.lookAt[0], item.lookAt[1], item.lookAt[2]);
+      } else {
+        _dummy.quaternion.identity();
+      }
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [items]);
+  if (items.length === 0) return null;
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, items.length]}>
+      <boxGeometry args={[1, 1, 1]} />
+      <meshStandardMaterial color={color} roughness={roughness} metalness={metalness} />
+    </instancedMesh>
+  );
+}
+
+function braceItem(
+  start: [number, number, number],
+  end: [number, number, number],
+  thickness = 1.45,
+): BoxItem {
+  const length = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+  return {
+    position: [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2, (start[2] + end[2]) / 2],
+    scale: [thickness, thickness, Math.max(0.1, length)],
+    lookAt: end,
+  };
+}
+
+function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: boolean }) {
+  const bayWidth = group.beamLength;
+  const uprightH = group.uprightHeight;
+  const depth = group.uprightDepth;
+  const colW = 3.4;
+  const flueGap = group.rowSpacerLength || 12;
+  const bays = group.baysPerRow;
+  const totalLen = bays * bayWidth;
+  const numSub = getRowMultiplicity(group);
+  const deckKind = (group.deckingType || "").toLowerCase();
+  const isWireDeck = deckKind.includes("wire") || deckKind.includes("mesh");
+  const isProDeck = deckKind.includes("prodeck") || deckKind.includes("punched");
+  const isWoodDeck = deckKind.includes("wood");
+  const isSupports = deckKind.includes("support");
+
+  const built = useMemo(() => {
+    const columns: BoxItem[] = [];
+    const braces: BoxItem[] = [];
+    const beams: BoxItem[] = [];
+    const wood: BoxItem[] = [];
+    const cargo: BoxItem[] = [];
+    const boots: BoxItem[] = [];
+    const ends: BoxItem[] = [];
+    const channels: BoxItem[] = [];
+    const planks: BoxItem[] = [];
+    const slots: BoxItem[] = [];
+    const supports: BoxItem[] = [];
+    const wires: BoxItem[] = [];
+
+    for (let r = 0; r < numSub; r++) {
+      const zOffset = r * (depth + flueGap);
+      const pickZ = zOffset + depth / 2;
+      const rearZ = zOffset - depth / 2;
+      // One diagonal per panel (Z-brace). Odd sub-rows mirror so
+      // back-to-back frames read as / \ instead of //.
+      const mirrored = r % 2 === 1;
+      const zA = mirrored ? pickZ : rearZ;
+      const zB = mirrored ? rearZ : pickZ;
+
+      for (let b = 0; b <= bays; b++) {
+        const xPos = b * bayWidth - totalLen / 2;
+        const colXOffset = b === 0 ? -colW / 2 : b === bays ? colW / 2 : 0;
+        const x = xPos + colXOffset;
+        columns.push({
+          position: [x, uprightH / 2, pickZ],
+          scale: [colW, uprightH, colW],
+        });
+        columns.push({
+          position: [x, uprightH / 2, rearZ],
+          scale: [colW, uprightH, colW],
+        });
+        braces.push({
+          position: [x, 6, zOffset],
+          scale: [2, 1.55, depth],
+        });
+        braces.push({
+          position: [x, uprightH - 6, zOffset],
+          scale: [2, 1.55, depth],
+        });
+
+        if (group.hasColumnProtectors) {
+          boots.push({ position: [x, 6, pickZ], scale: [6, 12, 6] });
+          boots.push({ position: [x, 6, rearZ], scale: [6, 12, 6] });
+        }
+
+        const braceSpan = uprightH - 12;
+        const numPanels = Math.max(2, Math.round(uprightH / 48));
+        const panelH = braceSpan / numPanels;
+        for (let i = 0; i < numPanels; i++) {
+          const yStart = 6 + i * panelH;
+          const yEnd = 6 + (i + 1) * panelH;
+          const flip = i % 2 === 1;
+          const zStart = flip ? zB : zA;
+          const zEnd = flip ? zA : zB;
+          braces.push(braceItem([x, yStart, zStart], [x, yEnd, zEnd]));
+          if (i > 0) {
+            braces.push({ position: [x, yStart, zOffset], scale: [2, 1.55, depth] });
+          }
+        }
+      }
+
+      for (let b = 0; b < bays; b++) {
+        const xStart = b * bayWidth - totalLen / 2;
+        const xMid = xStart + bayWidth / 2;
+        for (const lvl of group.beamLevels) {
+          const faceH = Number.parseFloat(lvl.faceHeight) || 5;
+          beams.push({
+            position: [xMid, lvl.height, pickZ],
+            scale: [bayWidth - 0.6, faceH, 3.2],
+          });
+          beams.push({
+            position: [xMid, lvl.height, rearZ],
+            scale: [bayWidth - 0.6, faceH, 3.2],
+          });
+
+          const deckY = lvl.height + faceH / 2 + 0.35;
+          const innerW = bayWidth - 3.2;
+          const innerD = depth - 1.6;
+
+          if (isWireDeck) {
+            channels.push({
+              position: [xMid, lvl.height + faceH / 2 - 0.45, pickZ + 0.45],
+              scale: [bayWidth - 1.2, 1.7, 0.85],
+            });
+            channels.push({
+              position: [xMid, lvl.height + faceH / 2 - 0.45, rearZ - 0.45],
+              scale: [bayWidth - 1.2, 1.7, 0.85],
+            });
+            const numSupports = Math.max(3, Math.round(bayWidth / 18));
+            for (let c = 0; c <= numSupports; c++) {
+              const cx = xStart + 2.2 + (c * (bayWidth - 4.4)) / numSupports;
+              channels.push({
+                position: [cx, lvl.height + faceH / 2 - 0.15, zOffset],
+                scale: [1.5, 1.05, depth - 1.2],
+              });
+            }
+            const wireW = 0.32;
+            const numCross = Math.max(8, Math.round(innerW / 2.5));
+            const numLong = Math.max(6, Math.round(innerD / 4));
+            const x0 = xStart + (bayWidth - innerW) / 2;
+            const z0 = zOffset - innerD / 2;
+            for (let w = 0; w <= numCross; w++) {
+              const wx = x0 + (w * innerW) / numCross;
+              wires.push({
+                position: [wx, deckY, zOffset],
+                scale: [wireW, wireW, innerD],
+              });
+            }
+            for (let w = 0; w <= numLong; w++) {
+              const wz = z0 + (w * innerD) / numLong;
+              wires.push({
+                position: [xMid, deckY + 0.14, wz],
+                scale: [innerW, wireW, wireW],
+              });
+            }
+          } else if (isProDeck) {
+            const numPlanks = Math.max(3, Math.round(bayWidth / 18));
+            const plankW = (bayWidth - 1.2) / numPlanks;
+            const numSlots = Math.max(5, Math.round(depth / 8));
+            for (let pk = 0; pk < numPlanks; pk++) {
+              const pkX = xStart + 0.6 + (pk + 0.5) * plankW;
+              planks.push({
+                position: [pkX, lvl.height + faceH / 2 + 0.55, zOffset],
+                scale: [plankW - 0.35, 1.15, depth + 0.8],
+              });
+              for (let sl = 0; sl < numSlots; sl++) {
+                const slZ = zOffset - depth / 2 + 2 + (sl * (depth - 4)) / Math.max(1, numSlots - 1);
+                slots.push({
+                  position: [pkX, lvl.height + faceH / 2 + 1.15, slZ],
+                  scale: [plankW - 1.1, 0.12, 1.4],
+                });
+              }
+            }
+          } else if (isWoodDeck) {
+            wood.push({
+              position: [xMid, lvl.height + faceH / 2 + 0.6, zOffset],
+              scale: [bayWidth - 2, 1.2, depth - 2],
+            });
+          } else if (isSupports) {
+            const n = bayWidth >= 144 ? 4 : 3;
+            for (let s = 1; s <= n; s++) {
+              const sx = xStart + (s * bayWidth) / (n + 1);
+              supports.push({
+                position: [sx, lvl.height + faceH / 2 + 0.4, zOffset],
+                scale: [2.2, 1.4, depth - 1],
+              });
+            }
+          }
+        }
+
+        if (showPallets) {
+          const per = palletsPerBay(bayWidth);
+          const colMargin = 3.5;
+          const palletGap = 3;
+          const palletW = (bayWidth - 2 * colMargin - (per - 1) * palletGap) / per;
+          const palletDepth = depth + 1;
+          const tiers = group.beamLevels.length + 1;
+          for (let k = 0; k < tiers; k++) {
+            const yBottom = k === 0 ? 0 : group.beamLevels[k - 1].height + 2.5;
+            const yTop =
+              k < group.beamLevels.length
+                ? group.beamLevels[k].height - 3
+                : Math.min(uprightH - 1, yBottom + 76);
+            const cargoH = yTop - yBottom - 4.5;
+            if (cargoH < 6) continue;
+            for (let p = 0; p < per; p++) {
+              const px = xStart + colMargin + p * (palletW + palletGap) + palletW / 2;
+              wood.push({
+                position: [px, yBottom + 3.85, zOffset],
+                scale: [palletW, 1.2, palletDepth],
+              });
+              cargo.push({
+                position: [px, yBottom + 4.5 + cargoH / 2, zOffset],
+                scale: [palletW - 0.5, cargoH, palletDepth - 0.5],
+              });
+            }
+          }
+        }
+      }
+    }
+
+    if (group.hasEndProtectors) {
+      const totalDepth = numSub * depth + (numSub - 1) * flueGap;
+      ends.push({
+        position: [-totalLen / 2 - 6, 21, totalDepth / 2 - depth / 2],
+        scale: [8, 42, totalDepth + 8],
+      });
+      ends.push({
+        position: [totalLen / 2 + 6, 21, totalDepth / 2 - depth / 2],
+        scale: [8, 42, totalDepth + 8],
+      });
+    }
+
+    return {
+      columns,
+      braces,
+      beams,
+      wood,
+      cargo,
+      boots,
+      ends,
+      channels,
+      planks,
+      slots,
+      supports,
+      wires,
+    };
+  }, [
+    group,
+    showPallets,
+    bayWidth,
+    uprightH,
+    depth,
+    flueGap,
+    bays,
+    totalLen,
+    numSub,
+    isWireDeck,
+    isProDeck,
+    isWoodDeck,
+    isSupports,
+  ]);
+
+  return (
+    <group>
+      <InstancedBoxes items={built.columns} color={group.uprightColor} roughness={0.4} />
+      <InstancedBoxes
+        items={built.braces}
+        color={group.uprightColor}
+        roughness={0.42}
+        metalness={0.22}
+      />
+      <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} />
+      <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} />
+      <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} />
+      <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} />
+      <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} />
+      <InstancedBoxes items={built.channels} color="#7b8794" roughness={0.38} metalness={0.55} />
+      <InstancedBoxes items={built.planks} color="#94a3b8" roughness={0.4} metalness={0.45} />
+      <InstancedBoxes items={built.slots} color="#1e293b" roughness={0.7} metalness={0.2} />
+      <InstancedBoxes items={built.supports} color="#475569" roughness={0.45} metalness={0.3} />
+      <InstancedBoxes items={built.wires} color="#cfd6dd" roughness={0.28} metalness={0.72} />
+    </group>
+  );
+}
+
+function SafetyMesh({ el, origin }: { el: SafetyElement; origin: { xFt: number; yFt: number } }) {
+  const dx = (el.xFt - origin.xFt) * 12;
+  const dz = (el.yFt - origin.yFt) * 12;
+  if (el.type === "bollard") {
+    return (
+      <mesh position={[dx, 21, dz]}>
+        <cylinderGeometry args={[4, 4, 42, 16]} />
+        <meshStandardMaterial color="#eab308" roughness={0.4} />
+      </mesh>
+    );
+  }
+  const len = (el.sectionLengthFt || 10) * (el.numSections || 1) * 12;
+  const isDouble = el.type === "guard_rail_double";
+  return (
+    <group position={[dx + len / 2, 0, dz]} rotation={[0, (-el.rotation * Math.PI) / 180, 0]}>
+      <mesh position={[0, isDouble ? 12 : 10, 0]}>
+        <boxGeometry args={[len, 4, 3]} />
+        <meshStandardMaterial color="#eab308" />
+      </mesh>
+      {isDouble ? (
+        <mesh position={[0, 32, 0]}>
+          <boxGeometry args={[len, 4, 3]} />
+          <meshStandardMaterial color="#eab308" />
+        </mesh>
+      ) : null}
+      {Array.from({ length: (el.numSections || 1) + 1 }).map((_, i) => (
+        <mesh
+          key={i}
+          position={[-len / 2 + i * ((el.sectionLengthFt || 10) * 12), isDouble ? 21.5 : 9.5, 0]}
+        >
+          <boxGeometry args={[4, isDouble ? 43 : 19, 4]} />
+          <meshStandardMaterial color="#ca8a04" />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Scene() {
+  const groups = useRackStore((s) => s.groups);
+  const safety = useRackStore((s) => s.safetyElements);
+  const showPallets = useRackStore((s) => s.showPallets);
+  const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
+  const origin = visible[0]?.rowLayouts[0] ?? { xFt: 15, yFt: 15, rotation: 0 };
+
+  return (
+    <>
+      {visible.map((group) =>
+        group.rowLayouts.map((row, rIdx) => {
+          const dx = (row.xFt - origin.xFt) * 12;
+          const dz = (row.yFt - origin.yFt) * 12;
+          return (
+            <group
+              key={`${group.id}-${row.id}-${rIdx}`}
+              position={[dx, 0, dz]}
+              rotation={[0, (-row.rotation * Math.PI) / 180, 0]}
+            >
+              <RackRow group={group} showPallets={showPallets} />
+            </group>
+          );
+        }),
+      )}
+      {safety.map((el) => (
+        <SafetyMesh key={el.id} el={el} origin={origin} />
+      ))}
+    </>
+  );
+}
+
+function CameraRig({ resetKey }: { resetKey: number }) {
+  const group = useActiveGroup();
+  const { camera, controls } = useThree();
+
+  useEffect(() => {
+    const uprightH = group.uprightHeight;
+    const { lengthFt, depthFt } = rowFootprint(group);
+    const len = lengthFt * 12;
+    const dep = depthFt * 12;
+    camera.position.set(-len * 0.08 - 150, uprightH * 0.48, dep * 0.55 + 80);
+    camera.lookAt(len * 0.1, uprightH * 0.36, dep * 0.22);
+    const ctrl = controls as unknown as { target?: THREE.Vector3; update?: () => void } | null;
+    if (ctrl?.target) {
+      ctrl.target.set(len * 0.1, uprightH * 0.36, dep * 0.22);
+      ctrl.update?.();
+    }
+  }, [camera, controls, group, resetKey]);
+
+  return null;
+}
+
+export function ThreeView() {
+  const autoRotate = useRackStore((s) => s.autoRotate);
+  const showPallets = useRackStore((s) => s.showPallets);
+  const setAutoRotate = useRackStore((s) => s.setAutoRotate);
+  const setShowPallets = useRackStore((s) => s.setShowPallets);
+  const group = useActiveGroup();
+  const [resetKey, setResetKey] = useState(0);
+
+  return (
+    <div className="relative min-h-0 flex-1 bg-paper">
+      <Canvas
+        className="touch-none"
+        dpr={[1, 2]}
+        camera={{ fov: 40, near: 0.1, far: 8000, position: [-220, 90, 160] }}
+        gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
+        onCreated={({ gl }) => {
+          gl.setClearColor("#e8eef4");
+        }}
+      >
+        <color attach="background" args={["#e8eef4"]} />
+        <hemisphereLight args={["#f8fafc", "#94a3b8", 0.55]} />
+        <ambientLight intensity={0.55} />
+        <directionalLight position={[220, 420, 280]} intensity={0.95} />
+        <directionalLight position={[-180, 180, -120]} intensity={0.32} />
+        <directionalLight position={[40, 120, -200]} intensity={0.22} />
+        <gridHelper args={[2400, 80, "#94a3b8", "#cbd5e1"]} />
+        <Scene />
+        <OrbitControls
+          makeDefault
+          enableDamping
+          dampingFactor={0.08}
+          autoRotate={autoRotate}
+          autoRotateSpeed={0.6}
+          minDistance={60}
+          maxDistance={2200}
+        />
+        <CameraRig resetKey={resetKey} />
+      </Canvas>
+      <div className="no-print absolute top-4 left-4 max-w-[min(100%-2rem,20rem)] rounded-xl border border-border bg-background/92 p-3 text-xs shadow-xl">
+        <div className="font-semibold">3D camera</div>
+        <p className="mt-1 text-muted">Drag to orbit · scroll to zoom · right-drag to pan</p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowPallets(!showPallets)}
+            className="inline-flex h-8 items-center gap-1 rounded-md bg-accent px-2 font-semibold text-accent-foreground"
+          >
+            {showPallets ? <Box className="size-3" /> : <PackageOpen className="size-3" />}
+            Pallets {showPallets ? "on" : "off"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAutoRotate(!autoRotate)}
+            className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-2 hover:bg-surface-elevated"
+          >
+            Auto-rotate {autoRotate ? "on" : "off"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setResetKey((n) => n + 1)}
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-surface px-2 hover:bg-surface-elevated"
+          >
+            <RotateCcw className="size-3" />
+            Row 1
+          </button>
+        </div>
+        <p className="mt-2 text-muted">
+          {group.id} pick-face focus · {showPallets ? "hide pallets to see wire decks" : "wire decks visible"}
+        </p>
+      </div>
+    </div>
+  );
+}

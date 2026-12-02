@@ -1,0 +1,39 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "RackCraft Pro",
+      "hasCanvas": true,
+      "bodyTextLen": 1452,
+      "bodyTextHash": "5febe5a181bdc3ef43385a5c586e1ac43d81f868e33419f4f5714869118e6c81",
+      "bodyTextPrefix": "SOURCE 4 INDUSTRIES RackCraft PRO Design: Untitled G1 · 2/2 on p",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "RackCraft Pro",
+      "hasCanvas": true,
+      "bodyTextLen": 141,
+      "bodyTextHash": "9a1efcf78964ea0d26e4626bfc745c2360e69f4f09687dcc54b7f677f5746d32",
+      "bodyTextPrefix": "S4 RackCraft PRO G1 Elevation Plan 3D BOM Digitizer Front & side",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [
+    "BRAND WARNING: this looks like a game/canvas app but src/lib/og/site.json is missing \"type\": \"x:game\". X uses og:type=x:game to present the unfurl as a game card — set it in /workspace/src/lib/og/site.json per /workspace/.grok/skills/og/SKILL.md. Do not invent x:type or overload twitter:card as the game signal.",
+    "BRAND WARNING: this looks like a game/canvas app but /workspace/public/x-banner.jpg is missing. Games need a 50:11 X feed card (1200×264 JPEG) at public/x-banner.jpg — open /workspace/.grok/skills/og/SKILL.md and finish the brand-asset pass."
+  ],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}

@@ -1,0 +1,681 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
+import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
+import type {
+  ConfigGroup,
+  DigitizedSpecs,
+  Facility,
+  FloorPlanItem,
+  Manufacturer,
+  MeasurementsMode,
+  PartKey,
+  RowMultiplicity,
+  SafetyElement,
+  SafetyType,
+  TabId,
+} from "./types";
+import { DECKING_TYPES, MANUFACTURERS } from "./types";
+
+interface RackState {
+  groups: ConfigGroup[];
+  activeGroupId: string;
+  activeTab: TabId;
+  facility: Facility;
+  showDimensions: boolean;
+  showLabels: boolean;
+  showPallets: boolean;
+  autoRotate: boolean;
+  selectedItems: FloorPlanItem[];
+  safetyElements: SafetyElement[];
+  measurementsMode: MeasurementsMode;
+  currentDesignName: string | null;
+  selectedBeamLevelIdx: number | null;
+}
+
+interface RackActions {
+  setTab: (tab: TabId) => void;
+  setActiveGroupId: (id: string) => void;
+  addGroup: () => void;
+  duplicateActiveGroup: () => void;
+  deleteGroup: (id: string) => void;
+  patchActiveGroup: (patch: Partial<ConfigGroup>) => void;
+  toggleVisibility: (id: string, visible: boolean) => void;
+  setFacility: (patch: Partial<Facility>) => void;
+  resetRowPositions: () => void;
+  setSelectedItems: (items: FloorPlanItem[]) => void;
+  toggleSelectedItem: (item: FloorPlanItem) => void;
+  clearSelection: () => void;
+  setItemPositions: (
+    updates: Array<{ item: FloorPlanItem; xFt: number; yFt: number }>,
+  ) => void;
+  nudgeSelected: (dxFt: number, dyFt: number) => void;
+  rotateSelected: (angleDeg?: number) => void;
+  deleteSelectedItems: () => void;
+  addSafetyBarrier: (type: SafetyType) => void;
+  patchSafetyElement: (index: number, patch: Partial<SafetyElement>) => void;
+  cycleMeasurementsMode: () => void;
+  addBeamLevel: () => void;
+  removeBeamLevel: (idx: number) => void;
+  updateBeamLevel: (
+    idx: number,
+    field: "height" | "faceHeight" | "pinType",
+    value: string | number,
+  ) => void;
+  nudgeBeamLevel: (idx: number, deltaInches: number) => void;
+  setSelectedBeamLevelIdx: (idx: number | null) => void;
+  setShowDimensions: (v: boolean) => void;
+  setShowLabels: (v: boolean) => void;
+  setShowPallets: (v: boolean) => void;
+  setAutoRotate: (v: boolean) => void;
+  applyDigitizedSpecs: (specs: DigitizedSpecs) => void;
+  importProject: (payload: unknown) => string | null;
+  resetDemo: () => void;
+  updatePartNumber: (groupId: string, key: PartKey, val: string) => void;
+  updateUnitPrice: (groupId: string, key: PartKey, val: number) => void;
+  getSnapshot: () => {
+    groups: ConfigGroup[];
+    facility: Facility;
+    safetyElements: SafetyElement[];
+    activeGroupId: string;
+    showPallets: boolean;
+    showDimensions: boolean;
+    showLabels: boolean;
+  };
+  applySnapshot: (state: {
+    groups: ConfigGroup[];
+    facility: Facility;
+    safetyElements: SafetyElement[];
+    activeGroupId: string;
+    showPallets?: boolean;
+    showDimensions?: boolean;
+    showLabels?: boolean;
+  }) => void;
+  setCurrentDesignName: (name: string | null) => void;
+}
+
+export type RackStore = RackState & RackActions;
+
+function cloneDemo(): ConfigGroup[] {
+  return structuredClone(DEMO_GROUPS);
+}
+
+function layout(groups: ConfigGroup[], aisle: number): ConfigGroup[] {
+  return ensureRowLayouts(groups.map((g, i) => hydrateGroup(g, i)), aisle);
+}
+
+function isManufacturer(v: string): v is Manufacturer {
+  return MANUFACTURERS.some((m) => m.value === v);
+}
+
+function clamp(n: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, n));
+}
+
+function getItemPos(
+  groups: ConfigGroup[],
+  safety: SafetyElement[],
+  item: FloorPlanItem,
+): { xFt: number; yFt: number } | null {
+  if (item.type === "rack") {
+    const row = groups[item.groupIndex]?.rowLayouts[item.rowIndex];
+    return row ? { xFt: row.xFt, yFt: row.yFt } : null;
+  }
+  const el = safety[item.safetyIndex];
+  return el ? { xFt: el.xFt, yFt: el.yFt } : null;
+}
+
+export const useRackStore = create<RackStore>()(
+  persist(
+    (set, get) => ({
+      groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
+      activeGroupId: "G1",
+      activeTab: "elevation",
+      facility: { ...DEFAULT_FACILITY },
+      showDimensions: true,
+      showLabels: true,
+      showPallets: true,
+      autoRotate: false,
+      selectedItems: [],
+      safetyElements: [],
+      measurementsMode: "selected",
+      currentDesignName: null,
+      selectedBeamLevelIdx: null,
+
+      setTab: (activeTab) => set({ activeTab }),
+
+      setActiveGroupId: (id) =>
+        set({ activeGroupId: id, selectedItems: [], selectedBeamLevelIdx: null }),
+
+      addGroup: () => {
+        const { groups, facility } = get();
+        const id = nextGroupId(groups);
+        const base = structuredClone(groups[0] ?? DEMO_GROUPS[0]);
+        const newbie: ConfigGroup = {
+          ...hydrateGroup(base, groups.length),
+          id,
+          name: `Custom Rack ${id}`,
+          colorAccent: colorForIndex(groups.length),
+          visibleInFloorPlan: true,
+          rowLayouts: [],
+        };
+        set({
+          groups: layout([...groups, newbie], facility.aisleWidthFt),
+          activeGroupId: id,
+        });
+      },
+
+      duplicateActiveGroup: () => {
+        const { groups, activeGroupId, facility } = get();
+        const source = groups.find((g) => g.id === activeGroupId) ?? groups[0];
+        if (!source) return;
+        const id = nextGroupId(groups);
+        const clone = hydrateGroup(structuredClone(source), groups.length);
+        clone.id = id;
+        clone.name = `${source.name.replace(/^CONFIG\s+\S+\s*-\s*/i, "")} copy`;
+        clone.colorAccent = colorForIndex(groups.length);
+        clone.visibleInFloorPlan = true;
+        clone.rowLayouts = source.rowLayouts.map((row) => ({
+          ...row,
+          xFt: row.xFt + 10,
+          yFt: row.yFt + 12,
+        }));
+        set({
+          groups: layout([...groups, clone], facility.aisleWidthFt),
+          activeGroupId: id,
+        });
+      },
+
+      deleteGroup: (id) => {
+        const { groups, activeGroupId, facility } = get();
+        if (groups.length <= 1) return;
+        const next = groups.filter((g) => g.id !== id);
+        set({
+          groups: layout(next, facility.aisleWidthFt),
+          activeGroupId: activeGroupId === id ? next[0].id : activeGroupId,
+          selectedItems: [],
+        });
+      },
+
+      patchActiveGroup: (patch) => {
+        const { groups, activeGroupId, facility } = get();
+        const mapped = groups.map((g) => {
+          if (g.id !== activeGroupId) return g;
+          const next = { ...g, ...patch };
+          if (patch.rowMultiplicity !== undefined) {
+            next.isDoubleRow = patch.rowMultiplicity >= 2;
+          }
+          if (patch.isDoubleRow !== undefined && patch.rowMultiplicity === undefined) {
+            next.rowMultiplicity = (patch.isDoubleRow ? 2 : 1) as RowMultiplicity;
+          }
+          return next;
+        });
+        const needsLayout =
+          patch.numRows !== undefined ||
+          patch.isDoubleRow !== undefined ||
+          patch.rowMultiplicity !== undefined ||
+          patch.uprightDepth !== undefined ||
+          patch.baysPerRow !== undefined ||
+          patch.beamLength !== undefined ||
+          patch.rowSpacerLength !== undefined;
+        set({
+          groups: needsLayout ? layout(mapped, facility.aisleWidthFt) : mapped,
+        });
+      },
+
+      toggleVisibility: (id, visible) =>
+        set({
+          groups: get().groups.map((g) =>
+            g.id === id ? { ...g, visibleInFloorPlan: visible } : g,
+          ),
+        }),
+
+      setFacility: (patch) => {
+        const facility = { ...get().facility, ...patch };
+        const groups =
+          patch.aisleWidthFt !== undefined
+            ? layout(
+                get().groups.map((g) => ({ ...g, rowLayouts: [] })),
+                facility.aisleWidthFt,
+              )
+            : get().groups;
+        set({
+          facility,
+          groups,
+          selectedItems: patch.aisleWidthFt !== undefined ? [] : get().selectedItems,
+        });
+      },
+
+      resetRowPositions: () => {
+        const { groups, facility } = get();
+        set({
+          groups: layout(
+            groups.map((g) => ({ ...g, rowLayouts: [] })),
+            facility.aisleWidthFt,
+          ),
+          selectedItems: [],
+        });
+      },
+
+      setSelectedItems: (selectedItems) => set({ selectedItems }),
+
+      toggleSelectedItem: (item) => {
+        const { selectedItems } = get();
+        const exists = selectedItems.some(
+          (s) =>
+            (s.type === "rack" &&
+              item.type === "rack" &&
+              s.groupIndex === item.groupIndex &&
+              s.rowIndex === item.rowIndex) ||
+            (s.type === "safety" &&
+              item.type === "safety" &&
+              s.safetyIndex === item.safetyIndex),
+        );
+        set({
+          selectedItems: exists
+            ? selectedItems.filter(
+                (s) =>
+                  !(
+                    (s.type === "rack" &&
+                      item.type === "rack" &&
+                      s.groupIndex === item.groupIndex &&
+                      s.rowIndex === item.rowIndex) ||
+                    (s.type === "safety" &&
+                      item.type === "safety" &&
+                      s.safetyIndex === item.safetyIndex)
+                  ),
+              )
+            : [...selectedItems, item],
+        });
+      },
+
+      clearSelection: () => set({ selectedItems: [] }),
+
+      setItemPositions: (updates) => {
+        const { groups, safetyElements, facility } = get();
+        const maxX = facility.widthFt + 40;
+        const maxY = facility.lengthFt + 40;
+        let nextGroups = groups;
+        let nextSafety = safetyElements;
+        for (const { item, xFt, yFt } of updates) {
+          const nx = clamp(xFt, -40, maxX);
+          const ny = clamp(yFt, -40, maxY);
+          if (item.type === "rack") {
+            nextGroups = nextGroups.map((g, gi) => {
+              if (gi !== item.groupIndex) return g;
+              return {
+                ...g,
+                rowLayouts: g.rowLayouts.map((row, ri) =>
+                  ri === item.rowIndex ? { ...row, xFt: nx, yFt: ny } : row,
+                ),
+              };
+            });
+          } else {
+            nextSafety = nextSafety.map((el, i) =>
+              i === item.safetyIndex ? { ...el, xFt: nx, yFt: ny } : el,
+            );
+          }
+        }
+        set({ groups: nextGroups, safetyElements: nextSafety });
+      },
+
+      nudgeSelected: (dxFt, dyFt) => {
+        const { selectedItems, groups, safetyElements, facility } = get();
+        if (selectedItems.length === 0) return;
+        const maxX = facility.widthFt + 40;
+        const maxY = facility.lengthFt + 40;
+        const updates = selectedItems
+          .map((item) => {
+            const pos = getItemPos(groups, safetyElements, item);
+            if (!pos) return null;
+            return {
+              item,
+              xFt: clamp(pos.xFt + dxFt, -40, maxX),
+              yFt: clamp(pos.yFt + dyFt, -40, maxY),
+            };
+          })
+          .filter((u): u is { item: FloorPlanItem; xFt: number; yFt: number } => u !== null);
+        get().setItemPositions(updates);
+      },
+
+      rotateSelected: (angleDeg = 45) => {
+        const { selectedItems, groups, safetyElements } = get();
+        if (selectedItems.length === 0) return;
+        let nextGroups = groups;
+        let nextSafety = safetyElements;
+        for (const item of selectedItems) {
+          if (item.type === "rack") {
+            nextGroups = nextGroups.map((g, gi) => {
+              if (gi !== item.groupIndex) return g;
+              return {
+                ...g,
+                rowLayouts: g.rowLayouts.map((row, ri) =>
+                  ri === item.rowIndex
+                    ? { ...row, rotation: (row.rotation + angleDeg + 360) % 360 }
+                    : row,
+                ),
+              };
+            });
+          } else {
+            nextSafety = nextSafety.map((el, i) =>
+              i === item.safetyIndex
+                ? { ...el, rotation: (el.rotation + angleDeg + 360) % 360 }
+                : el,
+            );
+          }
+        }
+        set({ groups: nextGroups, safetyElements: nextSafety });
+      },
+
+      deleteSelectedItems: () => {
+        const { selectedItems, groups, safetyElements, facility } = get();
+        if (selectedItems.length === 0) return;
+
+        const safetyIdx = selectedItems
+          .filter((i): i is Extract<FloorPlanItem, { type: "safety" }> => i.type === "safety")
+          .map((i) => i.safetyIndex)
+          .sort((a, b) => b - a);
+        let nextSafety = [...safetyElements];
+        for (const idx of safetyIdx) nextSafety.splice(idx, 1);
+
+        const rackByGroup = new Map<number, number[]>();
+        selectedItems
+          .filter((i): i is Extract<FloorPlanItem, { type: "rack" }> => i.type === "rack")
+          .forEach((i) => {
+            const list = rackByGroup.get(i.groupIndex) ?? [];
+            list.push(i.rowIndex);
+            rackByGroup.set(i.groupIndex, list);
+          });
+
+        const nextGroups = groups.map((g, gi) => {
+          const idxs = rackByGroup.get(gi);
+          if (!idxs || idxs.length === 0) return g;
+          const remove = new Set(idxs);
+          const rowLayouts = g.rowLayouts.filter((_, ri) => !remove.has(ri));
+          if (rowLayouts.length === 0) {
+            return { ...g, numRows: 1, rowLayouts: [] };
+          }
+          return { ...g, numRows: rowLayouts.length, rowLayouts };
+        });
+
+        set({
+          groups: layout(nextGroups, facility.aisleWidthFt),
+          safetyElements: nextSafety,
+          selectedItems: [],
+        });
+      },
+
+      addSafetyBarrier: (type) => {
+        const { safetyElements } = get();
+        let maxY = 10;
+        for (const el of safetyElements) {
+          const bottom = el.yFt + (el.type === "bollard" ? 2 : 4);
+          if (bottom > maxY) maxY = bottom;
+        }
+        const next: SafetyElement = {
+          id: `SE_${Date.now()}`,
+          type,
+          xFt: 18,
+          yFt: safetyElements.length === 0 ? 12 : maxY + 6,
+          rotation: 0,
+          sectionLengthFt: 10,
+          numSections: 1,
+        };
+        const list = [...safetyElements, next];
+        set({
+          safetyElements: list,
+          selectedItems: [{ type: "safety", safetyIndex: list.length - 1 }],
+        });
+      },
+
+      patchSafetyElement: (index, patch) => {
+        set({
+          safetyElements: get().safetyElements.map((el, i) =>
+            i === index ? { ...el, ...patch } : el,
+          ),
+        });
+      },
+
+      cycleMeasurementsMode: () => {
+        const order: MeasurementsMode[] = ["selected", "all", "off"];
+        const cur = get().measurementsMode;
+        const next = order[(order.indexOf(cur) + 1) % order.length] ?? "selected";
+        set({ measurementsMode: next });
+      },
+
+      addBeamLevel: () => {
+        const { groups, activeGroupId } = get();
+        set({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId || g.beamLevels.length >= 8) return g;
+            const last = g.beamLevels[g.beamLevels.length - 1];
+            const lastHeight = last?.height ?? 0;
+            const height = Math.min(g.uprightHeight - 12, lastHeight + 48);
+            return {
+              ...g,
+              beamLevels: [
+                ...g.beamLevels,
+                {
+                  height,
+                  faceHeight: '5"',
+                  pinType: "4P",
+                  description: `Level ${g.beamLevels.length + 1}`,
+                },
+              ],
+            };
+          }),
+        });
+      },
+
+      removeBeamLevel: (idx) => {
+        const { groups, activeGroupId, selectedBeamLevelIdx } = get();
+        set({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId || g.beamLevels.length <= 1) return g;
+            return { ...g, beamLevels: g.beamLevels.filter((_, i) => i !== idx) };
+          }),
+          selectedBeamLevelIdx: selectedBeamLevelIdx === idx ? null : selectedBeamLevelIdx,
+        });
+      },
+
+      updateBeamLevel: (idx, field, value) => {
+        const { groups, activeGroupId } = get();
+        set({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId) return g;
+            const beamLevels = g.beamLevels.map((lvl, i) =>
+              i === idx ? { ...lvl, [field]: value } : lvl,
+            );
+            if (field === "height") {
+              beamLevels.sort((a, b) => a.height - b.height);
+            }
+            return { ...g, beamLevels };
+          }),
+        });
+      },
+
+      nudgeBeamLevel: (idx, deltaInches) => {
+        const { groups, activeGroupId } = get();
+        set({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId || !g.beamLevels[idx]) return g;
+            const prev = idx === 0 ? 12 : g.beamLevels[idx - 1].height + 6;
+            const next =
+              idx === g.beamLevels.length - 1
+                ? g.uprightHeight
+                : g.beamLevels[idx + 1].height - 6;
+            const height = clamp(g.beamLevels[idx].height + deltaInches, prev, next);
+            return {
+              ...g,
+              beamLevels: g.beamLevels.map((lvl, i) => (i === idx ? { ...lvl, height } : lvl)),
+            };
+          }),
+        });
+      },
+
+      setSelectedBeamLevelIdx: (selectedBeamLevelIdx) => set({ selectedBeamLevelIdx }),
+
+      setShowDimensions: (showDimensions) => set({ showDimensions }),
+      setShowLabels: (showLabels) => set({ showLabels }),
+      setShowPallets: (showPallets) => set({ showPallets }),
+      setAutoRotate: (autoRotate) => set({ autoRotate }),
+
+      applyDigitizedSpecs: (specs) => {
+        const patch: Partial<ConfigGroup> = {};
+        if (specs.manufacturer && isManufacturer(specs.manufacturer)) {
+          patch.manufacturer = specs.manufacturer;
+        } else if (specs.manufacturer) {
+          patch.manufacturer = "Custom";
+        }
+        if (typeof specs.uprightHeight === "number")
+          patch.uprightHeight = specs.uprightHeight;
+        if (typeof specs.uprightDepth === "number")
+          patch.uprightDepth = specs.uprightDepth;
+        if (typeof specs.beamLength === "number")
+          patch.beamLength = specs.beamLength;
+        if (typeof specs.numRows === "number") patch.numRows = specs.numRows;
+        if (typeof specs.baysPerRow === "number")
+          patch.baysPerRow = specs.baysPerRow;
+        if (typeof specs.isDoubleRow === "boolean") {
+          patch.isDoubleRow = specs.isDoubleRow;
+          patch.rowMultiplicity = specs.isDoubleRow ? 2 : 1;
+        }
+        if (typeof specs.rowSpacerLength === "number")
+          patch.rowSpacerLength = specs.rowSpacerLength;
+        if (typeof specs.beamCapacity === "number")
+          patch.beamCapacity = specs.beamCapacity;
+        if (
+          specs.deckingType &&
+          DECKING_TYPES.includes(specs.deckingType as ConfigGroup["deckingType"])
+        ) {
+          patch.deckingType = specs.deckingType as ConfigGroup["deckingType"];
+        }
+        if (specs.beamLevels && specs.beamLevels.length > 0) {
+          patch.beamLevels = specs.beamLevels.map((l, i) => ({
+            height: l.height,
+            faceHeight: l.faceHeight || '5"',
+            pinType: l.pinType || "4P",
+            description: `Level ${i + 1}`,
+          }));
+        }
+        get().patchActiveGroup(patch);
+      },
+
+      importProject: (payload) => {
+        if (!payload || typeof payload !== "object") return "Invalid file.";
+        const data = payload as {
+          groups?: ConfigGroup[];
+          facility?: Facility;
+          safetyElements?: SafetyElement[];
+        };
+        if (!Array.isArray(data.groups) || data.groups.length === 0) {
+          return "No rack groups found in that file.";
+        }
+        const facility = { ...DEFAULT_FACILITY, ...data.facility };
+        const groups = layout(data.groups, facility.aisleWidthFt);
+        set({
+          groups,
+          facility,
+          safetyElements: Array.isArray(data.safetyElements) ? data.safetyElements : [],
+          activeGroupId: groups[0].id,
+          selectedItems: [],
+        });
+        return null;
+      },
+
+      resetDemo: () =>
+        set({
+          groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
+          activeGroupId: "G1",
+          facility: { ...DEFAULT_FACILITY },
+          safetyElements: [],
+          selectedItems: [],
+          currentDesignName: null,
+        }),
+
+      updatePartNumber: (groupId, key, val) =>
+        set({
+          groups: get().groups.map((g) =>
+            g.id === groupId
+              ? { ...g, partNumbers: { ...g.partNumbers, [key]: val } }
+              : g,
+          ),
+        }),
+
+      updateUnitPrice: (groupId, key, val) =>
+        set({
+          groups: get().groups.map((g) =>
+            g.id === groupId
+              ? { ...g, unitPrices: { ...g.unitPrices, [key]: val } }
+              : g,
+          ),
+        }),
+
+      getSnapshot: () => {
+        const s = get();
+        return {
+          groups: structuredClone(s.groups),
+          facility: { ...s.facility },
+          safetyElements: structuredClone(s.safetyElements),
+          activeGroupId: s.activeGroupId,
+          showPallets: s.showPallets,
+          showDimensions: s.showDimensions,
+          showLabels: s.showLabels,
+        };
+      },
+
+      applySnapshot: (state) => {
+        const facility = { ...DEFAULT_FACILITY, ...state.facility };
+        set({
+          groups: layout(state.groups, facility.aisleWidthFt),
+          facility,
+          safetyElements: state.safetyElements ?? [],
+          activeGroupId: state.activeGroupId || state.groups[0]?.id || "G1",
+          showPallets: state.showPallets ?? get().showPallets,
+          showDimensions: state.showDimensions ?? get().showDimensions,
+          showLabels: state.showLabels ?? get().showLabels,
+          selectedItems: [],
+        });
+      },
+
+      setCurrentDesignName: (currentDesignName) => set({ currentDesignName }),
+    }),
+    {
+      name: "rackcraft-pro-v2",
+      skipHydration: true,
+      merge: (persisted, current) => {
+        if (!persisted || typeof persisted !== "object") return current;
+        const p = persisted as Partial<RackStore>;
+        const aisle = p.facility?.aisleWidthFt ?? current.facility.aisleWidthFt;
+        const groups = Array.isArray(p.groups)
+          ? layout(p.groups, aisle)
+          : current.groups;
+        return {
+          ...current,
+          ...p,
+          groups,
+          safetyElements: Array.isArray(p.safetyElements) ? p.safetyElements : [],
+          selectedItems: [],
+          measurementsMode: p.measurementsMode ?? "selected",
+        };
+      },
+      partialize: (s) => ({
+        groups: s.groups,
+        activeGroupId: s.activeGroupId,
+        facility: s.facility,
+        safetyElements: s.safetyElements,
+        showPallets: s.showPallets,
+        showDimensions: s.showDimensions,
+        showLabels: s.showLabels,
+        measurementsMode: s.measurementsMode,
+        currentDesignName: s.currentDesignName,
+      }),
+    },
+  ),
+);
+
+export function useActiveGroup(): ConfigGroup {
+  return useRackStore((s) => {
+    return s.groups.find((g) => g.id === s.activeGroupId) ?? s.groups[0];
+  });
+}

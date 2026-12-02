@@ -1,0 +1,172 @@
+import { computeBom } from "@/lib/rack/bom";
+import { getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
+import { useRackStore } from "@/lib/rack/store";
+import type { PartKey } from "@/lib/rack/types";
+
+const GROUP_KEYS: PartKey[] = [
+  "upright",
+  "beam",
+  "wireDeck",
+  "rowSpacer",
+  "anchor",
+  "safetyPin",
+  "columnProtector",
+  "endProtector",
+];
+
+function isGroupKey(key: string): key is PartKey {
+  return GROUP_KEYS.includes(key as PartKey);
+}
+
+export function BomView() {
+  const groups = useRackStore((s) => s.groups);
+  const safety = useRackStore((s) => s.safetyElements);
+  const updatePartNumber = useRackStore((s) => s.updatePartNumber);
+  const updateUnitPrice = useRackStore((s) => s.updateUnitPrice);
+  const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
+  const { lines, grandTotal } = computeBom(groups, safety);
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 custom-scroll">
+      <div className="mx-auto w-full max-w-5xl space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight">Component quantities</h2>
+            <p className="mt-1 text-sm text-muted">
+              Bill of materials for visible groups plus safety barriers
+            </p>
+          </div>
+          <div className="text-right">
+            <span className="block text-xs text-muted">Estimated total</span>
+            <span className="font-mono text-2xl font-semibold tabular-nums text-accent">
+              ${grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-surface-elevated text-muted">
+                <tr>
+                  <th className="p-3 font-medium">Component</th>
+                  <th className="p-3 font-medium">Description</th>
+                  <th className="p-3 font-medium">Part number</th>
+                  <th className="p-3 text-center font-medium">Qty</th>
+                  <th className="p-3 text-right font-medium">Unit</th>
+                  <th className="p-3 text-right font-medium">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((line) => {
+                  const editable = isGroupKey(line.partKey) && line.groupId !== "SAFETY";
+                  return (
+                    <tr key={`${line.groupId}-${line.partKey}-${line.description}`} className="border-b border-border/70">
+                      <td className="p-3 font-semibold text-accent">
+                        {line.type}{" "}
+                        <span className="font-normal text-muted">({line.groupId})</span>
+                      </td>
+                      <td className="p-3 text-muted">{line.description}</td>
+                      <td className="p-3">
+                        {editable ? (
+                          <input
+                            value={line.partNo}
+                            onChange={(e) =>
+                              updatePartNumber(line.groupId, line.partKey as PartKey, e.target.value)
+                            }
+                            className="h-8 w-36 rounded-md border border-border bg-background px-2 font-mono text-xs"
+                          />
+                        ) : (
+                          <span className="font-mono">{line.partNo}</span>
+                        )}
+                      </td>
+                      <td className="p-3 text-center font-mono font-semibold tabular-nums">
+                        {line.qty.toLocaleString()}
+                      </td>
+                      <td className="p-3 text-right">
+                        {editable ? (
+                          <input
+                            type="number"
+                            step={0.25}
+                            value={line.unitPrice}
+                            onChange={(e) =>
+                              updateUnitPrice(
+                                line.groupId,
+                                line.partKey as PartKey,
+                                Number.parseFloat(e.target.value) || 0,
+                              )
+                            }
+                            className="h-8 w-20 rounded-md border border-border bg-background px-2 text-right font-mono text-xs text-accent"
+                          />
+                        ) : (
+                          <span className="font-mono tabular-nums">${line.unitPrice.toFixed(2)}</span>
+                        )}
+                      </td>
+                      <td className="p-3 text-right font-mono font-semibold tabular-nums text-accent">
+                        ${line.lineTotal.toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {lines.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-muted">
+                      Turn on at least one group in the floor plan to build a BOM.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {visible.map((group) => {
+            const faces = getRowMultiplicity(group);
+            const typeLabel =
+              faces === 1 ? "single" : faces === 2 ? "double" : faces === 3 ? "triple" : "quad";
+            return (
+              <div
+                key={group.id}
+                className="rounded-xl border border-border bg-surface p-4"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
+                  <span className="font-semibold text-accent">
+                    {group.id} · {group.name}
+                  </span>
+                  <span className="font-mono text-xs text-muted">{group.manufacturer}</span>
+                </div>
+                <dl className="grid grid-cols-2 gap-2 text-xs text-muted">
+                  <div>
+                    Rows{" "}
+                    <span className="font-semibold text-foreground">
+                      {group.numRows} ({typeLabel})
+                    </span>
+                  </div>
+                  <div>
+                    Bays{" "}
+                    <span className="font-semibold text-foreground">
+                      {group.baysPerRow * group.numRows * faces}
+                    </span>
+                  </div>
+                  <div>
+                    Positions{" "}
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {groupPalletPositions(group).toLocaleString()}
+                    </span>
+                  </div>
+                  <div>
+                    Frame{" "}
+                    <span className="font-semibold text-foreground">
+                      {group.uprightHeight}" × {group.uprightDepth}"
+                    </span>
+                  </div>
+                </dl>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
