@@ -27,6 +27,7 @@ function InstancedBoxes({
   metalness?: number;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
@@ -43,7 +44,8 @@ function InstancedBoxes({
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [items]);
+    invalidate();
+  }, [invalidate, items]);
   if (items.length === 0) return null;
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, items.length]}>
@@ -403,9 +405,9 @@ function Scene() {
 
 function CameraRig({ resetKey }: { resetKey: number }) {
   const group = useActiveGroup();
-  const { camera, controls } = useThree();
+  const { camera, controls, invalidate } = useThree();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const uprightH = group.uprightHeight;
     const { lengthFt, depthFt } = rowFootprint(group);
     const len = lengthFt * 12;
@@ -417,9 +419,37 @@ function CameraRig({ resetKey }: { resetKey: number }) {
       ctrl.target.set(len * 0.1, uprightH * 0.36, dep * 0.22);
       ctrl.update?.();
     }
-  }, [camera, controls, group, resetKey]);
+    invalidate();
+  }, [camera, controls, group, invalidate, resetKey]);
 
   return null;
+}
+
+/** Stop the WebGL loop while the tab is in the background. Demand mode resumes on return. */
+function PauseWhenHidden() {
+  const set = useThree((s) => s.set);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        set({ frameloop: "never" });
+        return;
+      }
+      set({ frameloop: "demand" });
+      invalidate();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [invalidate, set]);
+  return null;
+}
+
+function webglPixelRatio(): [number, number] {
+  if (typeof window === "undefined") return [1, 2];
+  const phone =
+    window.matchMedia("(pointer: coarse)").matches &&
+    window.matchMedia("(max-width: 900px)").matches;
+  return phone ? [1, 1.5] : [1, 2];
 }
 
 export function ThreeView() {
@@ -434,9 +464,10 @@ export function ThreeView() {
     <div className="relative min-h-0 flex-1 bg-paper">
       <Canvas
         className="touch-none"
-        dpr={[1, 2]}
+        frameloop="demand"
+        dpr={webglPixelRatio()}
         camera={{ fov: 40, near: 0.1, far: 8000, position: [-220, 90, 160] }}
-        gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
+        gl={{ antialias: true, alpha: false }}
         onCreated={({ gl }) => {
           gl.setClearColor("#e8eef4");
         }}
@@ -458,6 +489,7 @@ export function ThreeView() {
           minDistance={60}
           maxDistance={2200}
         />
+        <PauseWhenHidden />
         <CameraRig resetKey={resetKey} />
       </Canvas>
       <div className="no-print absolute top-4 left-4 max-w-[min(100%-2rem,20rem)] rounded-xl border border-border bg-background/92 p-3 text-xs shadow-xl">

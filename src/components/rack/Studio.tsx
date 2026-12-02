@@ -8,20 +8,38 @@ import {
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Header } from "@/components/rack/Header";
-import { Sidebar } from "@/components/rack/Sidebar";
 import { ElevationView } from "@/components/rack/ElevationView";
-import { FloorPlanView } from "@/components/rack/FloorPlanView";
-import { BomView } from "@/components/rack/BomView";
-import { DigitizerView } from "@/components/rack/DigitizerView";
+import { Sidebar } from "@/components/rack/Sidebar";
 import { Sheet } from "@/components/ui/sheet";
 import { TABS, type TabId } from "@/lib/rack/types";
 import { useRackStore } from "@/lib/rack/store";
 import { cn } from "@/lib/utils";
 import type { ConfigGroup, Facility } from "@/lib/rack/types";
 
-const ThreeView = lazy(() =>
-  import("@/components/rack/ThreeView").then((m) => ({ default: m.ThreeView })),
-);
+function loadFloorPlan() {
+  return import("@/components/rack/FloorPlanView");
+}
+function loadThree() {
+  return import("@/components/rack/ThreeView");
+}
+function loadBom() {
+  return import("@/components/rack/BomView");
+}
+function loadDigitizer() {
+  return import("@/components/rack/DigitizerView");
+}
+
+const FloorPlanView = lazy(() => loadFloorPlan().then((m) => ({ default: m.FloorPlanView })));
+const ThreeView = lazy(() => loadThree().then((m) => ({ default: m.ThreeView })));
+const BomView = lazy(() => loadBom().then((m) => ({ default: m.BomView })));
+const DigitizerView = lazy(() => loadDigitizer().then((m) => ({ default: m.DigitizerView })));
+
+const TAB_PRELOAD: Partial<Record<TabId, () => Promise<unknown>>> = {
+  floorplan: loadFloorPlan,
+  "3d": loadThree,
+  bom: loadBom,
+  ocr: loadDigitizer,
+};
 
 const TAB_ICONS: Record<TabId, typeof Compass> = {
   elevation: Compass,
@@ -30,6 +48,14 @@ const TAB_ICONS: Record<TabId, typeof Compass> = {
   bom: Calculator,
   ocr: Sparkles,
 };
+
+function ViewFallback({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center bg-background text-sm text-muted">
+      {label}
+    </div>
+  );
+}
 
 function TabBar() {
   const tab = useRackStore((s) => s.activeTab);
@@ -43,6 +69,9 @@ function TabBar() {
           <button
             key={t.id}
             type="button"
+            onPointerDown={() => {
+              void TAB_PRELOAD[t.id]?.();
+            }}
             onClick={() => setTab(t.id)}
             className={cn(
               "inline-flex h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-semibold transition-colors duration-150",
@@ -117,14 +146,26 @@ export function Studio() {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <TabBar />
           {tab === "elevation" ? <ElevationView /> : null}
-          {tab === "floorplan" ? <FloorPlanView /> : null}
+          {tab === "floorplan" ? (
+            <Suspense fallback={<ViewFallback label="Loading floor plan…" />}>
+              <FloorPlanView />
+            </Suspense>
+          ) : null}
           {tab === "3d" ? (
             <Suspense fallback={<ThreeFallback />}>
               <ThreeView />
             </Suspense>
           ) : null}
-          {tab === "bom" ? <BomView /> : null}
-          {tab === "ocr" ? <DigitizerView /> : null}
+          {tab === "bom" ? (
+            <Suspense fallback={<ViewFallback label="Loading bill of materials…" />}>
+              <BomView />
+            </Suspense>
+          ) : null}
+          {tab === "ocr" ? (
+            <Suspense fallback={<ViewFallback label="Loading digitizer…" />}>
+              <DigitizerView />
+            </Suspense>
+          ) : null}
         </main>
       </div>
       <Sheet open={specsOpen} onOpenChange={setSpecsOpen} title="Configuration specs">

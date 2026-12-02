@@ -4,6 +4,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { drawElevation, type BeamHit } from "@/lib/rack/elevation";
 import { calculateCapacity } from "@/lib/rack/geometry";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
+import { backingStoreRatio } from "@/lib/utils";
 
 export function ElevationView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -28,7 +29,7 @@ export function ElevationView() {
     if (!wrap || !canvas) return;
 
     const render = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = backingStoreRatio();
       const width = wrap.clientWidth;
       const height = wrap.clientHeight;
       if (width < 8 || height < 8) return;

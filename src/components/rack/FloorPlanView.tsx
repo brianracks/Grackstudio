@@ -20,6 +20,7 @@ import {
 import { calculateCapacity } from "@/lib/rack/geometry";
 import { useRackStore } from "@/lib/rack/store";
 import type { FloorPlanItem, MeasurementsMode, SafetyType } from "@/lib/rack/types";
+import { backingStoreRatio } from "@/lib/utils";
 
 const MEASURE_LABEL: Record<MeasurementsMode, string> = {
   selected: "Selected only",
@@ -71,7 +72,7 @@ export function FloorPlanView() {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = backingStoreRatio();
     const width = wrap.clientWidth;
     const height = wrap.clientHeight;
     if (width < 8 || height < 8) return;

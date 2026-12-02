@@ -25,3 +25,14 @@ export function downloadText(filename: string, contents: string, mime = "applica
 export function inchesLabel(inches: number): string {
   return `${inches}" (${Math.round(inches / 12)}')`;
 }
+
+/**
+ * Canvas backing-store scale. A device pixel ratio of 3 allocates 2.25× the
+ * pixels of retina (2×) for a difference that is hard to see on a phone, and
+ * it is a common source of canvas memory pressure.
+ */
+export function backingStoreRatio(): number {
+  if (typeof window === "undefined") return 1;
+  const dpr = window.devicePixelRatio || 1;
+  return Math.min(2, Math.max(1, dpr));
+}
