@@ -9,63 +9,43 @@ export const DEFAULT_FACILITY: Facility = {
 
 export const DEMO_SAFETY: SafetyElement[] = [];
 
+/**
+ * Fresh designs only. Saved `rackcraft-pro-v2` projects are merged back in
+ * and are not replaced by this.
+ *
+ * One group, two single-row runs (rowMultiplicity 1, not back-to-back).
+ * ensureRowLayouts spaces those runs by frame depth plus the 12 ft aisle.
+ * Top beam is at 96", which is the highest elevation nudgeBeamLevel allows
+ * (the frame height itself). The app does not model upright hole pitch.
+ */
 export const DEMO_GROUPS: ConfigGroup[] = [
   {
-    id: "G1",
-    name: "Standard 12' Bays",
+    id: "A1",
+    name: "A1",
     manufacturer: "UMH",
     visibleInFloorPlan: true,
     colorAccent: "#2d8a4e",
-    numRows: 4,
-    baysPerRow: 8,
-    isDoubleRow: true,
-    rowMultiplicity: 2,
+    numRows: 2,
+    baysPerRow: 2,
+    isDoubleRow: false,
+    rowMultiplicity: 1,
     rowSpacerLength: 12,
-    uprightHeight: 192,
+    uprightHeight: 96,
     uprightDepth: 42,
     basePlate: '5"x8" (4 holes)',
     uprightColor: "#1b6b38",
-    beamLength: 144,
+    beamLength: 96,
     beamCapacity: 5000,
     beamColor: "#e65100",
     deckingType: "Wire Decking",
     hasColumnProtectors: true,
-    hasEndProtectors: true,
+    hasEndProtectors: false,
     rowLayouts: [],
     beamLevels: [
-      { height: 78, faceHeight: '5.5"', pinType: "4P", description: "Level 1" },
-      { height: 140, faceHeight: '5"', pinType: "4P", description: "Level 2" },
+      { height: 48, faceHeight: '4"', pinType: "4P", description: "Level 1" },
+      { height: 96, faceHeight: '4"', pinType: "4P", description: "Level 2" },
     ],
-    partNumbers: { ...DEFAULT_PART_NUMBERS, upright: "UP-192-42-GREEN", beam: "BM-144-55-ORANGE" },
+    partNumbers: { ...DEFAULT_PART_NUMBERS, upright: "UP-96-42", beam: "BM-96-40" },
     unitPrices: { ...DEFAULT_UNIT_PRICES },
-  },
-  {
-    id: "G2",
-    name: "High Clearance 12' Bays",
-    manufacturer: "Nucor",
-    visibleInFloorPlan: true,
-    colorAccent: "#2563eb",
-    numRows: 2,
-    baysPerRow: 6,
-    isDoubleRow: true,
-    rowMultiplicity: 2,
-    rowSpacerLength: 12,
-    uprightHeight: 192,
-    uprightDepth: 42,
-    basePlate: '5"x8" (4 holes)',
-    uprightColor: "#163569",
-    beamLength: 144,
-    beamCapacity: 6000,
-    beamColor: "#e65100",
-    deckingType: "Wire Decking",
-    hasColumnProtectors: false,
-    hasEndProtectors: true,
-    rowLayouts: [],
-    beamLevels: [
-      { height: 84, faceHeight: '5.5"', pinType: "4P", description: "Level 1" },
-      { height: 146, faceHeight: '5"', pinType: "4P", description: "Level 2" },
-    ],
-    partNumbers: { ...DEFAULT_PART_NUMBERS, upright: "UP-192-42-NUC", beam: "BM-144-55-NUC" },
-    unitPrices: { ...DEFAULT_UNIT_PRICES, upright: 195, beam: 52 },
   },
 ];

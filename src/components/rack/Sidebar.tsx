@@ -1,6 +1,6 @@
 import { Boxes, Copy, Layers, Plus, Shield, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FieldLabel, Input, NativeSelect } from "@/components/ui/input";
+import { ChoiceStepper, FieldLabel, Input, NativeSelect, NumberStepper } from "@/components/ui/input";
 import {
   BEAM_LENGTHS,
   DECKING_TYPES,
@@ -11,6 +11,7 @@ import {
   PIN_TYPES,
   ROW_TYPES,
 } from "@/lib/rack/types";
+import { evenBeamHeight } from "@/lib/rack/beam-height";
 import { calculateCapacity, getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import { formatInches } from "@/lib/utils";
@@ -27,6 +28,7 @@ export function Sidebar() {
   const addBeamLevel = useRackStore((s) => s.addBeamLevel);
   const removeBeamLevel = useRackStore((s) => s.removeBeamLevel);
   const updateBeamLevel = useRackStore((s) => s.updateBeamLevel);
+  const nudgeBeamLevel = useRackStore((s) => s.nudgeBeamLevel);
   const addSafetyBarrier = useRackStore((s) => s.addSafetyBarrier);
   const selectedBeamLevelIdx = useRackStore((s) => s.selectedBeamLevelIdx);
   const setSelectedBeamLevelIdx = useRackStore((s) => s.setSelectedBeamLevelIdx);
@@ -169,33 +171,27 @@ export function Sidebar() {
           <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-accent">
             <Layers className="size-3.5" /> Row & bay layout
           </h3>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2">
             <div>
               <FieldLabel>Rows</FieldLabel>
-              <Input
-                type="number"
+              <NumberStepper
+                label="rows"
                 min={1}
                 max={40}
+                step={1}
                 value={group.numRows}
-                onChange={(e) =>
-                  patch({ numRows: Math.max(1, Number.parseInt(e.target.value, 10) || 1) })
-                }
-                className="text-center font-mono"
+                onValue={(numRows) => patch({ numRows: Math.round(numRows) })}
               />
             </div>
             <div>
               <FieldLabel>Bays / row</FieldLabel>
-              <Input
-                type="number"
+              <NumberStepper
+                label="bays per row"
                 min={1}
                 max={50}
+                step={1}
                 value={group.baysPerRow}
-                onChange={(e) =>
-                  patch({
-                    baysPerRow: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
-                  })
-                }
-                className="text-center font-mono"
+                onValue={(baysPerRow) => patch({ baysPerRow: Math.round(baysPerRow) })}
               />
             </div>
             <div className="col-span-2">
@@ -237,42 +233,35 @@ export function Sidebar() {
           <h3 className="text-xs font-semibold uppercase tracking-wider text-accent">
             Upright frame
           </h3>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2">
             <div>
-              <FieldLabel>Height (in)</FieldLabel>
-              <div className="flex">
-                <Input
-                  type="number"
-                  step={6}
-                  min={48}
-                  max={480}
-                  value={group.uprightHeight}
-                  onChange={(e) =>
-                    patch({
-                      uprightHeight: Number.parseFloat(e.target.value) || 192,
-                    })
-                  }
-                  className="rounded-r-none font-mono"
-                />
-                <span className="inline-flex items-center rounded-r-md border border-l-0 border-border bg-surface-subtle px-2 font-mono text-xs text-muted">
-                  {formatInches(group.uprightHeight)}
-                </span>
-              </div>
+              <FieldLabel>Height (in) · {formatInches(group.uprightHeight)}</FieldLabel>
+              <NumberStepper
+                label="frame height"
+                min={48}
+                max={480}
+                step={6}
+                value={group.uprightHeight}
+                onValue={(uprightHeight) =>
+                  patch({
+                    uprightHeight,
+                    beamLevels: group.beamLevels.map((lvl, idx) => {
+                      const floor = idx === 0 ? 12 : group.beamLevels[idx - 1].height + 6;
+                      const capped = Math.min(uprightHeight, Math.max(floor, lvl.height));
+                      return { ...lvl, height: evenBeamHeight(lvl.height, capped, floor, uprightHeight) };
+                    }),
+                  })
+                }
+              />
             </div>
             <div>
               <FieldLabel>Frame depth</FieldLabel>
-              <NativeSelect
+              <ChoiceStepper
+                label="frame depth"
                 value={group.uprightDepth}
-                onChange={(e) =>
-                  patch({ uprightDepth: Number.parseFloat(e.target.value) })
-                }
-              >
-                {FRAME_DEPTHS.map((d) => (
-                  <option key={d.value} value={d.value}>
-                    {d.label}
-                  </option>
-                ))}
-              </NativeSelect>
+                options={FRAME_DEPTHS}
+                onValue={(uprightDepth) => patch({ uprightDepth })}
+              />
             </div>
             <div>
               <FieldLabel>Base plate</FieldLabel>
@@ -306,21 +295,15 @@ export function Sidebar() {
               <Plus className="size-3" /> Level ({group.beamLevels.length}/8)
             </Button>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2">
             <div>
               <FieldLabel>Beam length</FieldLabel>
-              <NativeSelect
+              <ChoiceStepper
+                label="beam length"
                 value={group.beamLength}
-                onChange={(e) =>
-                  patch({ beamLength: Number.parseFloat(e.target.value) })
-                }
-              >
-                {BEAM_LENGTHS.map((b) => (
-                  <option key={b.value} value={b.value}>
-                    {b.label}
-                  </option>
-                ))}
-              </NativeSelect>
+                options={BEAM_LENGTHS}
+                onValue={(beamLength) => patch({ beamLength })}
+              />
             </div>
             <div>
               <FieldLabel>Beam color</FieldLabel>
@@ -328,95 +311,83 @@ export function Sidebar() {
                 type="color"
                 value={group.beamColor}
                 onChange={(e) => patch({ beamColor: e.target.value })}
-                className="cursor-pointer p-1"
+                className="h-11 cursor-pointer p-1"
               />
             </div>
           </div>
           <div className="space-y-2">
             {group.beamLevels.map((lvl, idx) => {
-              const prev = idx === 0 ? 0 : group.beamLevels[idx - 1].height;
-              const pitch = Math.max(12, lvl.height - prev);
+              const prev = idx === 0 ? 12 : group.beamLevels[idx - 1].height + 6;
+              const next =
+                idx === group.beamLevels.length - 1
+                  ? group.uprightHeight
+                  : group.beamLevels[idx + 1].height - 6;
               const selected = selectedBeamLevelIdx === idx;
               return (
                 <div
-                  key={`${lvl.height}-${idx}`}
-                  className={`flex items-end gap-1.5 rounded-lg border p-2 ${
-                    selected
-                      ? "border-accent bg-accent/10"
-                      : "border-border bg-background"
+                  key={`${idx}-${lvl.description}`}
+                  className={`space-y-2 rounded-lg border p-2 ${
+                    selected ? "border-accent bg-accent/10" : "border-border bg-background"
                   }`}
                   onClick={() => setSelectedBeamLevelIdx(idx)}
                 >
-                  <div className="flex-1">
-                    <FieldLabel>
-                      {idx === 0 ? "Floor → B1" : `B${idx} → B${idx + 1}`}
+                  <div className="flex items-center justify-between">
+                    <FieldLabel className="mb-0">
+                      Level {idx + 1} elevation
                     </FieldLabel>
-                    <Input
-                      type="number"
-                      min={12}
-                      max={240}
-                      value={pitch}
-                      onChange={(e) => {
-                        const nextPitch = Math.max(12, Number.parseFloat(e.target.value) || 12);
-                        updateBeamLevel(idx, "height", prev + nextPitch);
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-11 text-danger"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        removeBeamLevel(idx);
                       }}
-                      className="h-8 font-mono text-xs text-accent"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <FieldLabel>TOB ht</FieldLabel>
-                    <Input
-                      type="number"
-                      min={12}
-                      max={480}
-                      value={lvl.height}
-                      onChange={(e) =>
-                        updateBeamLevel(idx, "height", Number.parseFloat(e.target.value) || 12)
-                      }
-                      className="h-8 font-mono text-xs"
-                    />
-                  </div>
-                  <div className="w-16">
-                    <FieldLabel>Face</FieldLabel>
-                    <NativeSelect
-                      value={lvl.faceHeight}
-                      onChange={(e) => updateBeamLevel(idx, "faceHeight", e.target.value)}
-                      className="h-8 text-xs"
+                      disabled={group.beamLevels.length <= 1}
+                      aria-label={`Remove level ${idx + 1}`}
                     >
-                      {FACE_HEIGHTS.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </NativeSelect>
+                      <Trash2 className="size-4" />
+                    </Button>
                   </div>
-                  <div className="w-14">
-                    <FieldLabel>Pins</FieldLabel>
-                    <NativeSelect
-                      value={lvl.pinType}
-                      onChange={(e) => updateBeamLevel(idx, "pinType", e.target.value)}
-                      className="h-8 text-xs"
-                    >
-                      {PIN_TYPES.map((p) => (
-                        <option key={p} value={p}>
-                          {p}
-                        </option>
-                      ))}
-                    </NativeSelect>
+                  <NumberStepper
+                    label={`level ${idx + 1} elevation`}
+                    min={prev}
+                    max={Math.max(prev, next)}
+                    step={2}
+                    value={lvl.height}
+                    suffix="in"
+                    onValue={(height) => nudgeBeamLevel(idx, height - lvl.height)}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <FieldLabel>Face</FieldLabel>
+                      <NativeSelect
+                        value={lvl.faceHeight}
+                        onChange={(e) => updateBeamLevel(idx, "faceHeight", e.target.value)}
+                        className="h-11 text-xs"
+                      >
+                        {FACE_HEIGHTS.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </div>
+                    <div>
+                      <FieldLabel>Pins</FieldLabel>
+                      <NativeSelect
+                        value={lvl.pinType}
+                        onChange={(e) => updateBeamLevel(idx, "pinType", e.target.value)}
+                        className="h-11 text-xs"
+                      >
+                        {PIN_TYPES.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </div>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="mb-0 text-danger"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      removeBeamLevel(idx);
-                    }}
-                    disabled={group.beamLevels.length <= 1}
-                    aria-label="Remove level"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
                 </div>
               );
             })}
@@ -430,14 +401,13 @@ export function Sidebar() {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <FieldLabel>Beam pair rating (lbs)</FieldLabel>
-              <Input
-                type="number"
+              <NumberStepper
+                label="beam pair rating"
+                min={0}
+                max={20000}
                 step={250}
                 value={group.beamCapacity}
-                onChange={(e) =>
-                  patch({ beamCapacity: Number.parseFloat(e.target.value) || 0 })
-                }
-                className="font-mono"
+                onValue={(beamCapacity) => patch({ beamCapacity })}
               />
             </div>
             <div>
