@@ -151,6 +151,7 @@ export const DECKING_TYPES: DeckingType[] = [
 
 export const BEAM_LENGTHS = [
   { value: 48, label: '48" (4 ft)' },
+  { value: 72, label: '72" (6 ft)' },
   { value: 96, label: '96" (8 ft)' },
   { value: 108, label: '108" (9 ft)' },
   { value: 120, label: '120" (10 ft)' },

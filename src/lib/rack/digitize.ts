@@ -47,7 +47,7 @@ Schema:
   "manufacturer": "UMH" | "Nucor" | "Mecalux" | "Hannibal" | "Ridg-U-Rak" | "Custom",
   "uprightHeight": number (inches),
   "uprightDepth": number (inches, typically 24/30/36/42/48/54/60),
-  "beamLength": number (inches, typically 96/108/120/144/168),
+  "beamLength": number (inches, typically 48/72/96/108/120/144/168),
   "numRows": number,
   "baysPerRow": number,
   "isDoubleRow": boolean,
