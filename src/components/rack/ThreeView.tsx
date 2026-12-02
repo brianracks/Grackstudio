@@ -4,6 +4,7 @@ import { Box, PackageOpen, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
+import { palletLoads } from "@/lib/rack/pallet-loads";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import type { ConfigGroup, SafetyElement } from "@/lib/rack/types";
 
@@ -249,24 +250,16 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
           const palletGap = 3;
           const palletW = (bayWidth - 2 * colMargin - (per - 1) * palletGap) / per;
           const palletDepth = depth + 1;
-          const tiers = group.beamLevels.length + 1;
-          for (let k = 0; k < tiers; k++) {
-            const yBottom = k === 0 ? 0 : group.beamLevels[k - 1].height + 2.5;
-            const yTop =
-              k < group.beamLevels.length
-                ? group.beamLevels[k].height - 3
-                : Math.min(uprightH - 1, yBottom + 76);
-            const cargoH = yTop - yBottom - 4.5;
-            if (cargoH < 6) continue;
+          for (const load of palletLoads(group.beamLevels.map((lvl) => lvl.height))) {
             for (let p = 0; p < per; p++) {
               const px = xStart + colMargin + p * (palletW + palletGap) + palletW / 2;
               wood.push({
-                position: [px, yBottom + 3.85, zOffset],
+                position: [px, load.yBottom + 3.85, zOffset],
                 scale: [palletW, 1.2, palletDepth],
               });
               cargo.push({
-                position: [px, yBottom + 4.5 + cargoH / 2, zOffset],
-                scale: [palletW - 0.5, cargoH, palletDepth - 0.5],
+                position: [px, load.yBottom + 4.5 + load.cargoH / 2, zOffset],
+                scale: [palletW - 0.5, load.cargoH, palletDepth - 0.5],
               });
             }
           }
