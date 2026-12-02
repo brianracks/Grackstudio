@@ -184,24 +184,29 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
                 scale: [1.5, 1.05, depth - 1.2],
               });
             }
-            const wireW = 0.32;
-            const numCross = Math.max(8, Math.round(innerW / 2.5));
-            const numLong = Math.max(6, Math.round(innerD / 4));
-            const x0 = xStart + (bayWidth - innerW) / 2;
-            const z0 = zOffset - innerD / 2;
-            for (let w = 0; w <= numCross; w++) {
-              const wx = x0 + (w * innerW) / numCross;
-              wires.push({
-                position: [wx, deckY, zOffset],
-                scale: [wireW, wireW, innerD],
-              });
-            }
-            for (let w = 0; w <= numLong; w++) {
-              const wz = z0 + (w * innerD) / numLong;
-              wires.push({
-                position: [xMid, deckY + 0.14, wz],
-                scale: [innerW, wireW, wireW],
-              });
+            // Pallets cover this lattice, so it is not built while they are shown.
+            // Exposed decks use a 6" × 8" grid instead of the old 2.5" lattice:
+            // still a wire deck, far fewer instances on a phone.
+            if (!showPallets) {
+              const wireW = 0.42;
+              const numCross = Math.max(8, Math.round(innerW / 6));
+              const numLong = Math.max(4, Math.round(innerD / 8));
+              const x0 = xStart + (bayWidth - innerW) / 2;
+              const z0 = zOffset - innerD / 2;
+              for (let w = 0; w <= numCross; w++) {
+                const wx = x0 + (w * innerW) / numCross;
+                wires.push({
+                  position: [wx, deckY, zOffset],
+                  scale: [wireW, wireW, innerD],
+                });
+              }
+              for (let w = 0; w <= numLong; w++) {
+                const wz = z0 + (w * innerD) / numLong;
+                wires.push({
+                  position: [xMid, deckY + 0.14, wz],
+                  scale: [innerW, wireW, wireW],
+                });
+              }
             }
           } else if (isProDeck) {
             const numPlanks = Math.max(3, Math.round(bayWidth / 18));
@@ -444,12 +449,16 @@ function PauseWhenHidden() {
   return null;
 }
 
-function webglPixelRatio(): [number, number] {
-  if (typeof window === "undefined") return [1, 2];
-  const phone =
+function isPhoneWebgl(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
     window.matchMedia("(pointer: coarse)").matches &&
-    window.matchMedia("(max-width: 900px)").matches;
-  return phone ? [1, 1.5] : [1, 2];
+    window.matchMedia("(max-width: 900px)").matches
+  );
+}
+
+function webglPixelRatio(): [number, number] {
+  return isPhoneWebgl() ? [1, 1.5] : [1, 2];
 }
 
 export function ThreeView() {
@@ -467,7 +476,7 @@ export function ThreeView() {
         frameloop="demand"
         dpr={webglPixelRatio()}
         camera={{ fov: 40, near: 0.1, far: 8000, position: [-220, 90, 160] }}
-        gl={{ antialias: true, alpha: false }}
+        gl={{ antialias: !isPhoneWebgl(), alpha: false }}
         onCreated={({ gl }) => {
           gl.setClearColor("#e8eef4");
         }}

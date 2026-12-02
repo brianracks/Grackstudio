@@ -100,7 +100,19 @@ function ThreeFallback() {
 
 export function Studio() {
   const [specsOpen, setSpecsOpen] = useState(false);
+  // True on the server and the first client render so hydration matches.
+  // After mount, phones drop the docked sidebar (it is already display:none
+  // below 1024px). The specs sheet still mounts it when opened.
+  const [dockSidebar, setDockSidebar] = useState(true);
   const tab = useRackStore((s) => s.activeTab);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const apply = () => setDockSidebar(!mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve(useRackStore.persist.rehydrate()).then(() => {
@@ -141,7 +153,7 @@ export function Studio() {
       <Header onOpenSpecs={() => setSpecsOpen(true)} />
       <div className="flex min-h-0 flex-1">
         <aside className="no-print hidden w-96 shrink-0 border-r border-border lg:flex">
-          <Sidebar />
+          {dockSidebar ? <Sidebar /> : null}
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <TabBar />

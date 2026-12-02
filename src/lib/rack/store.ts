@@ -375,7 +375,7 @@ export const useRackStore = create<RackStore>()(
           .filter((i): i is Extract<FloorPlanItem, { type: "safety" }> => i.type === "safety")
           .map((i) => i.safetyIndex)
           .sort((a, b) => b - a);
-        let nextSafety = [...safetyElements];
+        const nextSafety = [...safetyElements];
         for (const idx of safetyIdx) nextSafety.splice(idx, 1);
 
         const rackByGroup = new Map<number, number[]>();
