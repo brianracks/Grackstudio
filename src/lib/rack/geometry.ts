@@ -1,4 +1,5 @@
 import { refreshPartNumbers } from "./part-numbers";
+import { alignUnitPrices } from "./steel";
 import type { ConfigGroup, PalletCapacity, RowLayout, RowMultiplicity } from "./types";
 import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES, GROUP_COLORS } from "./types";
 
@@ -98,16 +99,25 @@ export function hydrateGroup(raw: ConfigGroup, index: number): ConfigGroup {
     isDoubleRow: multiplicity >= 2,
     hasColumnProtectors: raw.hasColumnProtectors === true,
     hasEndProtectors: raw.hasEndProtectors === true,
-    partNumbers: refreshPartNumbers({
-      ...raw,
-      partNumbers: {
-        ...DEFAULT_PART_NUMBERS,
-        ...raw.partNumbers,
-      },
-    }),
+    ...pricedGroup(raw),
+  };
+}
+
+function pricedGroup(raw: ConfigGroup): Pick<ConfigGroup, "partNumbers" | "unitPrices" | "priceAnchors"> {
+  const partNumbers = refreshPartNumbers({
+    ...raw,
+    partNumbers: {
+      ...DEFAULT_PART_NUMBERS,
+      ...raw.partNumbers,
+    },
+  });
+  const priced = alignUnitPrices({
+    ...raw,
+    partNumbers,
     unitPrices: {
       ...DEFAULT_UNIT_PRICES,
       ...raw.unitPrices,
     },
-  };
+  });
+  return { partNumbers, unitPrices: priced.unitPrices, priceAnchors: priced.priceAnchors };
 }

@@ -4,6 +4,7 @@ import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { refreshPartNumbers } from "./part-numbers";
+import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
   ConfigGroup,
   DigitizedSpecs,
@@ -211,6 +212,9 @@ export const useRackStore = create<RackStore>()(
             next.rowMultiplicity = (patch.isDoubleRow ? 2 : 1) as RowMultiplicity;
           }
           next.partNumbers = refreshPartNumbers(next, g);
+          const priced = alignUnitPrices(next, g);
+          next.unitPrices = priced.unitPrices;
+          next.priceAnchors = priced.priceAnchors;
           return next;
         });
         const needsLayout =
@@ -607,20 +611,25 @@ export const useRackStore = create<RackStore>()(
 
       updatePartNumber: (groupId, key, val) =>
         set({
-          groups: get().groups.map((g) =>
-            g.id === groupId
-              ? { ...g, partNumbers: { ...g.partNumbers, [key]: val } }
-              : g,
-          ),
+          groups: get().groups.map((g) => {
+            if (g.id !== groupId) return g;
+            const next = { ...g, partNumbers: { ...g.partNumbers, [key]: val } };
+            const priced = alignUnitPrices(next, g);
+            return {
+              ...next,
+              unitPrices: priced.unitPrices,
+              priceAnchors: priced.priceAnchors,
+            };
+          }),
         }),
 
       updateUnitPrice: (groupId, key, val) =>
         set({
-          groups: get().groups.map((g) =>
-            g.id === groupId
-              ? { ...g, unitPrices: { ...g.unitPrices, [key]: val } }
-              : g,
-          ),
+          groups: get().groups.map((g) => {
+            if (g.id !== groupId) return g;
+            const priced = setPriceAnchor(g, key, val);
+            return { ...g, unitPrices: priced.unitPrices, priceAnchors: priced.priceAnchors };
+          }),
         }),
 
       getSnapshot: () => {

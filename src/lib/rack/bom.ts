@@ -1,5 +1,6 @@
 import { getRowMultiplicity, palletsPerBay } from "./geometry";
 import { bomPartNumber } from "./part-numbers";
+import { componentWeightLb, isSizedPart, quoteUnitPrice } from "./steel";
 import type { BomLine, ConfigGroup, PartKey, SafetyElement } from "./types";
 
 const SAFETY_PRICES = {
@@ -104,13 +105,12 @@ export function computeBom(
 
     for (const p of parts) {
       if (p.qty <= 0) continue;
-      const unitPrice =
-        p.key in group.unitPrices
-          ? group.unitPrices[p.key as keyof typeof group.unitPrices]
-          : 0;
+      const partKey = p.key as PartKey;
+      const unitPrice = quoteUnitPrice(group, partKey);
       const lineTotal = p.qty * unitPrice;
       grandTotal += lineTotal;
-      const partNo = bomPartNumber(group, p.key as PartKey);
+      const partNo = bomPartNumber(group, partKey);
+      const weightLb = isSizedPart(partKey) ? componentWeightLb(group, partKey) : null;
       lines.push({
         groupId: group.id,
         groupName: group.name,
@@ -120,6 +120,7 @@ export function computeBom(
         partNo,
         qty: p.qty,
         unitPrice,
+        weightLb,
         lineTotal,
       });
     }
@@ -164,6 +165,7 @@ export function computeBom(
       partNo,
       qty,
       unitPrice,
+      weightLb: null,
       lineTotal,
     });
   };
