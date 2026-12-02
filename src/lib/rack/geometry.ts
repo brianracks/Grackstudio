@@ -1,5 +1,6 @@
+import { refreshPartNumbers } from "./part-numbers";
 import type { ConfigGroup, PalletCapacity, RowLayout, RowMultiplicity } from "./types";
-import { GROUP_COLORS } from "./types";
+import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES, GROUP_COLORS } from "./types";
 
 export function palletsPerBay(beamLength: number): number {
   return beamLength >= 144 ? 3 : 2;
@@ -97,25 +98,16 @@ export function hydrateGroup(raw: ConfigGroup, index: number): ConfigGroup {
     isDoubleRow: multiplicity >= 2,
     hasColumnProtectors: raw.hasColumnProtectors === true,
     hasEndProtectors: raw.hasEndProtectors === true,
-    partNumbers: {
-      upright: raw.partNumbers?.upright ?? "UP-192-42",
-      beam: raw.partNumbers?.beam ?? "BM-144-55",
-      wireDeck: raw.partNumbers?.wireDeck ?? "WD-4246-FL",
-      rowSpacer: raw.partNumbers?.rowSpacer ?? "RS-12-HD",
-      anchor: raw.partNumbers?.anchor ?? "ANC-12-4",
-      safetyPin: raw.partNumbers?.safetyPin ?? "PIN-U-LOCK",
-      columnProtector: raw.partNumbers?.columnProtector ?? "CP-12-BOOT",
-      endProtector: raw.partNumbers?.endProtector ?? "EAP-42",
-    },
+    partNumbers: refreshPartNumbers({
+      ...raw,
+      partNumbers: {
+        ...DEFAULT_PART_NUMBERS,
+        ...raw.partNumbers,
+      },
+    }),
     unitPrices: {
-      upright: raw.unitPrices?.upright ?? 185,
-      beam: raw.unitPrices?.beam ?? 48.5,
-      wireDeck: raw.unitPrices?.wireDeck ?? 22,
-      rowSpacer: raw.unitPrices?.rowSpacer ?? 8.5,
-      anchor: raw.unitPrices?.anchor ?? 3.25,
-      safetyPin: raw.unitPrices?.safetyPin ?? 0.75,
-      columnProtector: raw.unitPrices?.columnProtector ?? 28,
-      endProtector: raw.unitPrices?.endProtector ?? 185,
+      ...DEFAULT_UNIT_PRICES,
+      ...raw.unitPrices,
     },
   };
 }

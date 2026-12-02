@@ -1,5 +1,6 @@
 import { getRowMultiplicity, palletsPerBay } from "./geometry";
-import type { BomLine, ConfigGroup, SafetyElement } from "./types";
+import { bomPartNumber } from "./part-numbers";
+import type { BomLine, ConfigGroup, PartKey, SafetyElement } from "./types";
 
 const SAFETY_PRICES = {
   sgrPost: { partNo: "CS-1", price: 35, label: "SGR Post", desc: '19" H guard-rail post' },
@@ -109,10 +110,7 @@ export function computeBom(
           : 0;
       const lineTotal = p.qty * unitPrice;
       grandTotal += lineTotal;
-      const partNo =
-        p.key in group.partNumbers
-          ? group.partNumbers[p.key as keyof typeof group.partNumbers]
-          : "";
+      const partNo = bomPartNumber(group, p.key as PartKey);
       lines.push({
         groupId: group.id,
         groupName: group.name,

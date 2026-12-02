@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
+import { refreshPartNumbers } from "./part-numbers";
 import type {
   ConfigGroup,
   DigitizedSpecs,
@@ -209,6 +210,7 @@ export const useRackStore = create<RackStore>()(
           if (patch.isDoubleRow !== undefined && patch.rowMultiplicity === undefined) {
             next.rowMultiplicity = (patch.isDoubleRow ? 2 : 1) as RowMultiplicity;
           }
+          next.partNumbers = refreshPartNumbers(next, g);
           return next;
         });
         const needsLayout =
