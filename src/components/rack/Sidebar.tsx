@@ -11,6 +11,7 @@ import {
   PIN_TYPES,
   ROW_TYPES,
 } from "@/lib/rack/types";
+import { evenBeamHeight } from "@/lib/rack/beam-height";
 import { calculateCapacity, getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import { formatInches } from "@/lib/utils";
@@ -246,7 +247,8 @@ export function Sidebar() {
                     uprightHeight,
                     beamLevels: group.beamLevels.map((lvl, idx) => {
                       const floor = idx === 0 ? 12 : group.beamLevels[idx - 1].height + 6;
-                      return { ...lvl, height: Math.min(uprightHeight, Math.max(floor, lvl.height)) };
+                      const capped = Math.min(uprightHeight, Math.max(floor, lvl.height));
+                      return { ...lvl, height: evenBeamHeight(lvl.height, capped, floor, uprightHeight) };
                     }),
                   })
                 }

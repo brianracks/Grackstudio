@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
+import { evenBeamHeight } from "./beam-height";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import type {
   ConfigGroup,
@@ -483,9 +484,17 @@ export const useRackStore = create<RackStore>()(
         set({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId) return g;
-            const beamLevels = g.beamLevels.map((lvl, i) =>
-              i === idx ? { ...lvl, [field]: value } : lvl,
-            );
+            const beamLevels = g.beamLevels.map((lvl, i) => {
+              if (i !== idx) return lvl;
+              if (field !== "height") return { ...lvl, [field]: value };
+              const prev = idx === 0 ? 12 : g.beamLevels[idx - 1].height + 6;
+              const nextLimit =
+                idx === g.beamLevels.length - 1
+                  ? g.uprightHeight
+                  : g.beamLevels[idx + 1].height - 6;
+              const height = evenBeamHeight(lvl.height, Number(value), prev, nextLimit);
+              return { ...lvl, height };
+            });
             if (field === "height") {
               beamLevels.sort((a, b) => a.height - b.height);
             }
@@ -499,12 +508,13 @@ export const useRackStore = create<RackStore>()(
         set({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId || !g.beamLevels[idx]) return g;
+            const current = g.beamLevels[idx].height;
             const prev = idx === 0 ? 12 : g.beamLevels[idx - 1].height + 6;
             const next =
               idx === g.beamLevels.length - 1
                 ? g.uprightHeight
                 : g.beamLevels[idx + 1].height - 6;
-            const height = clamp(g.beamLevels[idx].height + deltaInches, prev, next);
+            const height = evenBeamHeight(current, current + deltaInches, prev, next);
             return {
               ...g,
               beamLevels: g.beamLevels.map((lvl, i) => (i === idx ? { ...lvl, height } : lvl)),

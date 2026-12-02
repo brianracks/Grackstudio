@@ -16,16 +16,15 @@ export interface ElevationDraw {
 }
 
 interface Layout {
-  stacked: boolean;
   scale: number;
   uprightPxH: number;
   sideX: number;
   frontX: number;
   sideW: number;
   frontW: number;
-  groundSide: number;
-  groundFront: number;
+  groundY: number;
   colWidth: number;
+  roomForSideCallouts: boolean;
 }
 
 function layoutElevation(
@@ -38,63 +37,35 @@ function layoutElevation(
   const upright = Math.max(1, group.uprightHeight);
   const depth = Math.max(1, group.uprightDepth);
   const beam = Math.max(1, group.beamLength);
+  const narrow = width < 720;
   const header = 46;
-  const caption = 34;
-  const stacked = width < 720;
-
-  if (stacked) {
-    const padX = 8;
-    const dim = showDimensions ? 22 : 4;
-    const gap = 14;
-    const innerW = Math.max(40, width - padX * 2 - dim);
-    const innerH = Math.max(80, height - header - 6);
-    const scaleW = innerW / Math.max(depth, beam);
-    const scaleH = (innerH - caption * 2 - gap) / (upright * 2);
-    const scale = Math.max(0.4, Math.min(scaleW, scaleH));
-    const uprightPxH = upright * scale;
-    const used = uprightPxH * 2 + caption * 2 + gap;
-    const extra = Math.max(0, innerH - used);
-    const top = header + extra / 2;
-    const sideW = depth * scale;
-    const frontW = beam * scale;
-    return {
-      stacked: true,
-      scale,
-      uprightPxH,
-      sideW,
-      frontW,
-      sideX: padX + dim + (innerW - sideW) / 2,
-      frontX: padX + dim + (innerW - frontW) / 2,
-      groundSide: top + uprightPxH,
-      groundFront: top + uprightPxH + caption + gap + uprightPxH,
-      colWidth: Math.max(5, Math.min(16, 3.2 * scale)),
-    };
-  }
-
-  const pad = Math.max(16, Math.min(40, width * 0.03));
-  const dim = showDimensions ? 36 : 8;
-  const labels = showLabels ? 112 : 10;
-  const gap = Math.min(56, Math.max(24, width * 0.045));
-  const scaleW = (width - pad * 2 - dim - gap - labels) / (depth + beam);
-  const scaleH = (height - header - caption - 10) / upright;
-  const scale = Math.max(0.4, Math.min(scaleW, scaleH));
+  const caption = 32;
+  const pad = narrow ? 6 : Math.max(16, Math.min(40, width * 0.03));
+  const dim = showDimensions ? (narrow ? 16 : 36) : 4;
+  // On a phone the callouts sit inside the bay, so they do not steal width from the rack.
+  const labels = showLabels && !narrow ? 112 : 4;
+  const gap = narrow ? 8 : Math.min(56, Math.max(24, width * 0.045));
+  const scaleW = Math.max(1, width - pad * 2 - dim - gap - labels) / (depth + beam);
+  const scaleH = Math.max(1, height - header - caption - 8) / upright;
+  const scale = Math.max(0.35, Math.min(scaleW, scaleH));
   const uprightPxH = upright * scale;
-  const extra = Math.max(0, height - header - caption - 10 - uprightPxH);
-  const ground = header + extra / 2 + uprightPxH;
   const sideW = depth * scale;
   const frontW = beam * scale;
-  const sideX = pad + dim;
+  const contentW = dim + sideW + gap + frontW + (showLabels && !narrow ? labels : 0);
+  const sideX = Math.max(pad + dim, (width - contentW) / 2 + dim);
+  const block = uprightPxH + caption;
+  const region = Math.max(block, height - header);
+  const frameTop = header + (region - block) / 2;
   return {
-    stacked: false,
     scale,
     uprightPxH,
     sideW,
     frontW,
     sideX,
     frontX: sideX + sideW + gap,
-    groundSide: ground,
-    groundFront: ground,
+    groundY: frameTop + uprightPxH,
     colWidth: Math.max(4, Math.min(14, 3.2 * scale)),
+    roomForSideCallouts: showLabels && !narrow,
   };
 }
 
@@ -164,17 +135,18 @@ export function drawElevation(
 
   const layout = layoutElevation(width, height, group, showDimensions, showLabels);
   const {
-    stacked,
     scale,
     uprightPxH,
     sideX,
     frontX,
     sideW,
     frontW,
-    groundSide,
-    groundFront,
+    groundY,
     colWidth,
+    roomForSideCallouts,
   } = layout;
+  const groundSide = groundY;
+  const groundFront = groundY;
 
   ctx.fillStyle = "#0f1720";
   ctx.font = "700 12px 'Source Sans 3', sans-serif";
@@ -184,12 +156,7 @@ export function drawElevation(
   ctx.fillStyle = "#64748b";
   ctx.fillText(`${group.manufacturer}  ·  ${group.basePlate}  ·  1-bay profile`, 12, 34);
 
-  drawGround(ctx, sideX - 8, sideX + sideW + 8, groundSide);
-  if (stacked || Math.abs(groundFront - groundSide) > 1) {
-    drawGround(ctx, frontX - 8, frontX + frontW + 8, groundFront);
-  } else {
-    drawGround(ctx, sideX - 8, frontX + frontW + 8, groundFront);
-  }
+  drawGround(ctx, sideX - 6, frontX + frontW + 8, groundY);
 
   drawUprights(
     ctx,
@@ -260,7 +227,7 @@ export function drawElevation(
     scale,
   );
 
-  const externalLabels = showLabels && !stacked && frontX + frontW + 100 < width;
+  const externalLabels = roomForSideCallouts && frontX + frontW + 100 < width;
   const levels = group.beamLevels.map((lvl, idx) => ({ lvl, idx }));
   const occupied: Array<{ y: number; h: number }> = [];
 
