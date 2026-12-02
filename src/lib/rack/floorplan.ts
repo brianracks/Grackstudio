@@ -709,11 +709,11 @@ export function drawFloorPlan(
   drawMeasurements(ctx, view, facility, bounds, selected, measurementsMode);
 
   for (const wall of interiorWalls) {
-    drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#0f1720", wall.id === selectedWallId ? 3.5 : 2);
+    drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#9ca3af", wall.id === selectedWallId ? 3.5 : 2);
   }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
-    const color = draft.kind === "outline" ? "#0284c7" : "#0f1720";
+    const color = draft.kind === "outline" ? "#0284c7" : "#9ca3af";
     drawPlanChain(ctx, view, chain, false, color, draft.kind === "outline" ? 3 : 2);
     if (draft.points.length > 0 && draft.hover) {
       const last = draft.points[draft.points.length - 1];

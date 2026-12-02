@@ -416,7 +416,7 @@ function WallRun({
       {segments.map((segment, index) => (
         <mesh key={index} position={segment.position} rotation={[0, segment.rotation, 0]}>
           <boxGeometry args={[segment.length, height, thickness]} />
-          <meshStandardMaterial color={color} roughness={0.7} />
+          <meshStandardMaterial color={color} roughness={0.55} />
         </mesh>
       ))}
     </>
@@ -437,14 +437,14 @@ function PlanWalls({ origin }: { origin: { xFt: number; yFt: number } }) {
     ];
   return (
     <>
-      <WallRun points={exterior} closed origin={origin} color="#334155" thickness={6} height={96} />
+      <WallRun points={exterior} closed origin={origin} color="#c8ced6" thickness={6} height={96} />
       {interior.map((wall) => (
         <WallRun
           key={wall.id}
           points={wall.points}
           closed={false}
           origin={origin}
-          color="#0f1720"
+          color="#c8ced6"
           thickness={4}
           height={96}
         />
