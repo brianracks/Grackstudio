@@ -1,3 +1,4 @@
+import { Plus, Trash2 } from "lucide-react";
 import { computeBom } from "@/lib/rack/bom";
 import { getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useRackStore } from "@/lib/rack/store";
@@ -21,10 +22,15 @@ function isGroupKey(key: string): key is PartKey {
 export function BomView() {
   const groups = useRackStore((s) => s.groups);
   const safety = useRackStore((s) => s.safetyElements);
+  const manualLines = useRackStore((s) => s.manualBomLines);
   const updatePartNumber = useRackStore((s) => s.updatePartNumber);
   const updateUnitPrice = useRackStore((s) => s.updateUnitPrice);
+  const addManualBomLine = useRackStore((s) => s.addManualBomLine);
+  const updateManualBomLine = useRackStore((s) => s.updateManualBomLine);
+  const removeManualBomLine = useRackStore((s) => s.removeManualBomLine);
   const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
-  const { lines, grandTotal } = computeBom(groups, safety);
+  const { lines, grandTotal } = computeBom(groups, safety, manualLines);
+  const generated = lines.filter((line) => line.partKey !== "custom");
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 custom-scroll">
@@ -59,7 +65,7 @@ export function BomView() {
                 </tr>
               </thead>
               <tbody>
-                {lines.map((line) => {
+                {generated.map((line) => {
                   const editable = isGroupKey(line.partKey) && line.groupId !== "SAFETY";
                   return (
                     <tr key={`${line.groupId}-${line.partKey}-${line.description}`} className="border-b border-border/70">
@@ -112,7 +118,7 @@ export function BomView() {
                     </tr>
                   );
                 })}
-                {lines.length === 0 ? (
+                {generated.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-muted">
                       Turn on at least one group in the floor plan to build a BOM.
@@ -123,6 +129,100 @@ export function BomView() {
             </table>
           </div>
         </div>
+
+        <section className="space-y-3">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Additional items</h3>
+              <p className="mt-1 text-xs text-muted">
+                Parts that are not drawn on the design
+              </p>
+            </div>
+          </div>
+          <ul className="space-y-3">
+            {manualLines.map((line) => {
+              const qty = line.qty > 0 ? line.qty : 1;
+              const total = qty * (Number.isFinite(line.unitPrice) ? line.unitPrice : 0);
+              return (
+                <li
+                  key={line.id}
+                  className="rounded-xl border border-border bg-surface p-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <input
+                        aria-label="Additional item description"
+                        value={line.description}
+                        onChange={(e) =>
+                          updateManualBomLine(line.id, { description: e.target.value })
+                        }
+                        className="h-11 w-full rounded-md border border-border bg-background px-3 text-sm"
+                      />
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <input
+                          aria-label="Additional item part number"
+                          value={line.partNo}
+                          placeholder="Part number"
+                          onChange={(e) =>
+                            updateManualBomLine(line.id, { partNo: e.target.value })
+                          }
+                          className="h-11 rounded-md border border-border bg-background px-3 font-mono text-sm"
+                        />
+                        <input
+                          aria-label="Additional item quantity"
+                          type="number"
+                          min={1}
+                          step={1}
+                          inputMode="numeric"
+                          value={line.qty}
+                          onChange={(e) =>
+                            updateManualBomLine(line.id, {
+                              qty: Number.parseFloat(e.target.value),
+                            })
+                          }
+                          className="h-11 rounded-md border border-border bg-background px-3 text-right font-mono text-sm"
+                        />
+                        <input
+                          aria-label="Additional item unit price"
+                          type="number"
+                          min={0}
+                          step={0.25}
+                          inputMode="decimal"
+                          value={line.unitPrice}
+                          onChange={(e) =>
+                            updateManualBomLine(line.id, {
+                              unitPrice: Number.parseFloat(e.target.value),
+                            })
+                          }
+                          className="h-11 rounded-md border border-border bg-background px-3 text-right font-mono text-sm text-accent"
+                        />
+                        <div className="flex h-11 items-center justify-end font-mono text-sm font-semibold tabular-nums text-accent">
+                          ${total.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Remove additional item"
+                      onClick={() => removeManualBomLine(line.id)}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-border text-muted hover:bg-surface-elevated hover:text-foreground"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            onClick={addManualBomLine}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface text-sm font-semibold text-accent hover:bg-surface-elevated"
+          >
+            <Plus className="size-4" />
+            Add line
+          </button>
+        </section>
 
         <div className="grid gap-3 sm:grid-cols-2">
           {visible.map((group) => {

@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
+import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
@@ -14,6 +15,7 @@ import type {
   MeasurementsMode,
   PartKey,
   RowMultiplicity,
+  ManualBomLine,
   SafetyElement,
   SafetyType,
   TabId,
@@ -31,6 +33,7 @@ interface RackState {
   autoRotate: boolean;
   selectedItems: FloorPlanItem[];
   safetyElements: SafetyElement[];
+  manualBomLines: ManualBomLine[];
   measurementsMode: MeasurementsMode;
   currentDesignName: string | null;
   selectedBeamLevelIdx: number | null;
@@ -76,10 +79,14 @@ interface RackActions {
   resetDemo: () => void;
   updatePartNumber: (groupId: string, key: PartKey, val: string) => void;
   updateUnitPrice: (groupId: string, key: PartKey, val: number) => void;
+  addManualBomLine: () => void;
+  updateManualBomLine: (id: string, patch: Partial<Omit<ManualBomLine, "id">>) => void;
+  removeManualBomLine: (id: string) => void;
   getSnapshot: () => {
     groups: ConfigGroup[];
     facility: Facility;
     safetyElements: SafetyElement[];
+    manualBomLines: ManualBomLine[];
     activeGroupId: string;
     showPallets: boolean;
     showDimensions: boolean;
@@ -89,6 +96,7 @@ interface RackActions {
     groups: ConfigGroup[];
     facility: Facility;
     safetyElements: SafetyElement[];
+    manualBomLines?: ManualBomLine[];
     activeGroupId: string;
     showPallets?: boolean;
     showDimensions?: boolean;
@@ -141,6 +149,7 @@ export const useRackStore = create<RackStore>()(
       autoRotate: false,
       selectedItems: [],
       safetyElements: [],
+      manualBomLines: [],
       measurementsMode: "selected",
       currentDesignName: null,
       selectedBeamLevelIdx: null,
@@ -583,6 +592,7 @@ export const useRackStore = create<RackStore>()(
           groups?: ConfigGroup[];
           facility?: Facility;
           safetyElements?: SafetyElement[];
+          manualBomLines?: unknown;
         };
         if (!Array.isArray(data.groups) || data.groups.length === 0) {
           return "No rack groups found in that file.";
@@ -593,6 +603,7 @@ export const useRackStore = create<RackStore>()(
           groups,
           facility,
           safetyElements: Array.isArray(data.safetyElements) ? data.safetyElements : [],
+          manualBomLines: sanitizeManualBomLines(data.manualBomLines),
           activeGroupId: groups[0].id,
           selectedItems: [],
         });
@@ -605,6 +616,7 @@ export const useRackStore = create<RackStore>()(
           activeGroupId: "A1",
           facility: { ...DEFAULT_FACILITY },
           safetyElements: [],
+          manualBomLines: [],
           selectedItems: [],
           currentDesignName: null,
         }),
@@ -632,12 +644,34 @@ export const useRackStore = create<RackStore>()(
           }),
         }),
 
+      addManualBomLine: () =>
+        set({ manualBomLines: [...get().manualBomLines, newManualBomLine()] }),
+
+      updateManualBomLine: (id, patch) =>
+        set({
+          manualBomLines: get().manualBomLines.map((line) => {
+            if (line.id !== id) return line;
+            const next = { ...line, ...patch, id: line.id };
+            const qty = Number(next.qty);
+            const unitPrice = Number(next.unitPrice);
+            return {
+              ...next,
+              qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+              unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+            };
+          }),
+        }),
+
+      removeManualBomLine: (id) =>
+        set({ manualBomLines: get().manualBomLines.filter((line) => line.id !== id) }),
+
       getSnapshot: () => {
         const s = get();
         return {
           groups: structuredClone(s.groups),
           facility: { ...s.facility },
           safetyElements: structuredClone(s.safetyElements),
+          manualBomLines: structuredClone(s.manualBomLines),
           activeGroupId: s.activeGroupId,
           showPallets: s.showPallets,
           showDimensions: s.showDimensions,
@@ -651,6 +685,7 @@ export const useRackStore = create<RackStore>()(
           groups: layout(state.groups, facility.aisleWidthFt),
           facility,
           safetyElements: state.safetyElements ?? [],
+          manualBomLines: sanitizeManualBomLines(state.manualBomLines),
           activeGroupId: state.activeGroupId || state.groups[0]?.id || "G1",
           showPallets: state.showPallets ?? get().showPallets,
           showDimensions: state.showDimensions ?? get().showDimensions,
@@ -676,6 +711,7 @@ export const useRackStore = create<RackStore>()(
           ...p,
           groups,
           safetyElements: Array.isArray(p.safetyElements) ? p.safetyElements : [],
+          manualBomLines: sanitizeManualBomLines(p.manualBomLines),
           selectedItems: [],
           measurementsMode: p.measurementsMode ?? "selected",
         };
@@ -685,6 +721,7 @@ export const useRackStore = create<RackStore>()(
         activeGroupId: s.activeGroupId,
         facility: s.facility,
         safetyElements: s.safetyElements,
+        manualBomLines: s.manualBomLines,
         showPallets: s.showPallets,
         showDimensions: s.showDimensions,
         showLabels: s.showLabels,
