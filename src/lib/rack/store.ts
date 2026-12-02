@@ -4,6 +4,7 @@ import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
+import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
@@ -16,6 +17,7 @@ import type {
   PartKey,
   RowMultiplicity,
   ManualBomLine,
+  PlanPoint,
   SafetyElement,
   SafetyType,
   TabId,
@@ -48,6 +50,9 @@ interface RackActions {
   patchActiveGroup: (patch: Partial<ConfigGroup>) => void;
   toggleVisibility: (id: string, visible: boolean) => void;
   setFacility: (patch: Partial<Facility>) => void;
+  commitFloorOutline: (points: PlanPoint[]) => void;
+  addInteriorWall: (points: PlanPoint[]) => void;
+  removeInteriorWall: (id: string) => void;
   resetRowPositions: () => void;
   setSelectedItems: (items: FloorPlanItem[]) => void;
   toggleSelectedItem: (item: FloorPlanItem) => void;
@@ -247,7 +252,13 @@ export const useRackStore = create<RackStore>()(
         }),
 
       setFacility: (patch) => {
-        const facility = { ...get().facility, ...patch };
+        const facility = sanitizeFacility({ ...get().facility, ...patch });
+        if (
+          (patch.widthFt !== undefined || patch.lengthFt !== undefined) &&
+          patch.outline === undefined
+        ) {
+          facility.outline = null;
+        }
         const groups =
           patch.aisleWidthFt !== undefined
             ? layout(
@@ -259,6 +270,74 @@ export const useRackStore = create<RackStore>()(
           facility,
           groups,
           selectedItems: patch.aisleWidthFt !== undefined ? [] : get().selectedItems,
+        });
+      },
+
+      commitFloorOutline: (points) => {
+        const outline = sanitizeOutline(points);
+        if (!outline) return;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const point of outline) {
+          minX = Math.min(minX, point.xFt);
+          minY = Math.min(minY, point.yFt);
+          maxX = Math.max(maxX, point.xFt);
+          maxY = Math.max(maxY, point.yFt);
+        }
+        const widthFt = maxX - minX;
+        const lengthFt = maxY - minY;
+        if (widthFt < 10 || lengthFt < 10) return;
+        const { groups, safetyElements, facility } = get();
+        const shift = (xFt: number, yFt: number) => ({ xFt: xFt - minX, yFt: yFt - minY });
+        set({
+          facility: sanitizeFacility({
+            ...facility,
+            widthFt,
+            lengthFt,
+            outline: outline.map((point) => shift(point.xFt, point.yFt)),
+            interiorWalls: (facility.interiorWalls ?? []).map((wall) => ({
+              ...wall,
+              points: wall.points.map((point) => shift(point.xFt, point.yFt)),
+            })),
+          }),
+          groups: groups.map((group) => ({
+            ...group,
+            rowLayouts: group.rowLayouts.map((row) => ({
+              ...row,
+              ...shift(row.xFt, row.yFt),
+            })),
+          })),
+          safetyElements: safetyElements.map((el) => ({
+            ...el,
+            ...shift(el.xFt, el.yFt),
+          })),
+        });
+      },
+
+      addInteriorWall: (points) => {
+        if (points.length < 2) return;
+        const id =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `wall-${Date.now()}`;
+        const facility = get().facility;
+        set({
+          facility: {
+            ...facility,
+            interiorWalls: [...(facility.interiorWalls ?? []), { id, points }],
+          },
+        });
+      },
+
+      removeInteriorWall: (id) => {
+        const facility = get().facility;
+        set({
+          facility: {
+            ...facility,
+            interiorWalls: (facility.interiorWalls ?? []).filter((wall) => wall.id !== id),
+          },
         });
       },
 
@@ -597,7 +676,7 @@ export const useRackStore = create<RackStore>()(
         if (!Array.isArray(data.groups) || data.groups.length === 0) {
           return "No rack groups found in that file.";
         }
-        const facility = { ...DEFAULT_FACILITY, ...data.facility };
+        const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...data.facility });
         const groups = layout(data.groups, facility.aisleWidthFt);
         set({
           groups,
@@ -680,7 +759,7 @@ export const useRackStore = create<RackStore>()(
       },
 
       applySnapshot: (state) => {
-        const facility = { ...DEFAULT_FACILITY, ...state.facility };
+        const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...state.facility });
         set({
           groups: layout(state.groups, facility.aisleWidthFt),
           facility,
@@ -706,9 +785,15 @@ export const useRackStore = create<RackStore>()(
         const groups = Array.isArray(p.groups)
           ? layout(p.groups, aisle)
           : current.groups;
+        const facility = sanitizeFacility({
+          ...current.facility,
+          ...p.facility,
+          aisleWidthFt: aisle,
+        });
         return {
           ...current,
           ...p,
+          facility,
           groups,
           safetyElements: Array.isArray(p.safetyElements) ? p.safetyElements : [],
           manualBomLines: sanitizeManualBomLines(p.manualBomLines),
