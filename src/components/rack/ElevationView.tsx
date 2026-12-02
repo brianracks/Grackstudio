@@ -42,7 +42,7 @@ export function ElevationView() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const state = useRackStore.getState();
       const active = state.groups.find((g) => g.id === state.activeGroupId) ?? state.groups[0];
-      hitsRef.current = drawElevation(ctx, {
+      const drawn = drawElevation(ctx, {
         width,
         height,
         group: active,
@@ -50,9 +50,8 @@ export function ElevationView() {
         showLabels: state.showLabels,
         selectedBeamIdx: state.selectedBeamLevelIdx,
       });
-      const maxHeightInches = active.uprightHeight * 1.18;
-      const padding = Math.max(36, Math.min(64, width * 0.05));
-      scaleRef.current = (height - padding * 2) / maxHeightInches;
+      hitsRef.current = drawn.hits;
+      scaleRef.current = drawn.scale;
     };
 
     render();
@@ -133,7 +132,7 @@ export function ElevationView() {
         <h2 className="text-sm font-semibold">
           Front & side elevation
           <span className="ml-2 rounded-sm border border-accent/30 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
-            1-bay profile · {group.id} {group.name}
+            1-bay profile · {group.id === group.name ? group.name : `${group.id} ${group.name}`}
           </span>
         </h2>
         <div className="flex flex-wrap items-center gap-2 text-xs">

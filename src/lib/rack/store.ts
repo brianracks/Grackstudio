@@ -129,7 +129,7 @@ export const useRackStore = create<RackStore>()(
   persist(
     (set, get) => ({
       groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
-      activeGroupId: "G1",
+      activeGroupId: "A1",
       activeTab: "elevation",
       facility: { ...DEFAULT_FACILITY },
       showDimensions: true,
@@ -586,7 +586,7 @@ export const useRackStore = create<RackStore>()(
       resetDemo: () =>
         set({
           groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
-          activeGroupId: "G1",
+          activeGroupId: "A1",
           facility: { ...DEFAULT_FACILITY },
           safetyElements: [],
           selectedItems: [],
