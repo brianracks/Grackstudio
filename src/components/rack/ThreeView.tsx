@@ -56,37 +56,60 @@ function InstancedBoxes({
   );
 }
 
-/** 5.5 in pallet: three top slats, three bottom slats, three stringers. */
+/**
+ * 5.5 in stringer pallet. Deck boards run across the width. Three 2x4-style
+ * stringers run front to back, with fork notches in the bottom edge.
+ * `baseY` is the floor or the top of the beam face.
+ */
 function addWoodPallet(
-  boards: BoxItem[],
-  blocks: BoxItem[],
+  topBoards: BoxItem[],
+  bottomBoards: BoxItem[],
+  stringers: BoxItem[],
   x: number,
   baseY: number,
   z: number,
   width: number,
   depth: number,
 ) {
-  const topT = 0.7;
-  const botT = 0.6;
+  const topT = 0.65;
+  const botT = 0.65;
   const stringerH = 4.2;
-  const slatD = depth * 0.96;
-  for (let i = 0; i < 3; i++) {
-    const along = (i + 0.5) / 3;
-    boards.push({
-      position: [x - width / 2 + along * width, baseY + botT + stringerH + topT / 2, z],
-      scale: [width * 0.24, topT, slatD],
+  const notchH = 1.45;
+  const stringerT = 1.5;
+  const gap = 0.4;
+  const remain = Math.max(depth * 0.85, depth - 6 * gap);
+  const lead = remain * 0.16;
+  const inner = (remain - 2 * lead) / 5;
+  let zCursor = z - depth / 2;
+  for (const boardD of [lead, inner, inner, inner, inner, inner, lead]) {
+    topBoards.push({
+      position: [x, baseY + botT + stringerH + topT / 2, zCursor + boardD / 2],
+      scale: [width * 0.98, topT, boardD],
     });
-    const bottomAt = i === 0 ? 0.14 : i === 1 ? 0.5 : 0.86;
-    boards.push({
-      position: [x - width / 2 + bottomAt * width, baseY + botT / 2, z],
-      scale: [width * 0.18, botT, slatD],
+    zCursor += boardD + gap;
+  }
+
+  const bottomD = Math.max(3.4, Math.min(5.5, depth * 0.12));
+  const bottomZ = [z - depth / 2 + bottomD / 2, z, z + depth / 2 - bottomD / 2];
+  for (const cz of bottomZ) {
+    bottomBoards.push({
+      position: [x, baseY + botT / 2, cz],
+      scale: [width * 0.98, botT, bottomD],
     });
   }
-  for (const along of [0.16, 0.5, 0.84]) {
-    blocks.push({
-      position: [x - width / 2 + along * width, baseY + botT + stringerH / 2, z],
-      scale: [Math.min(3.6, width * 0.12), stringerH, depth * 0.9],
+
+  const inset = stringerT / 2 + 0.35;
+  for (const sx of [x - width / 2 + inset, x, x + width / 2 - inset]) {
+    stringers.push({
+      position: [sx, baseY + botT + notchH + (stringerH - notchH) / 2, z],
+      scale: [stringerT, stringerH - notchH, depth * 0.98],
     });
+    for (const cz of bottomZ) {
+      stringers.push({
+        position: [sx, baseY + notchH / 2, cz],
+        scale: [stringerT, notchH, bottomD * 0.92],
+      });
+    }
   }
 }
 
@@ -124,7 +147,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
     const beams: BoxItem[] = [];
     const wood: BoxItem[] = [];
     const palletBoards: BoxItem[] = [];
-    const palletBlocks: BoxItem[] = [];
+    const palletBottoms: BoxItem[] = [];
+    const palletStringers: BoxItem[] = [];
     const cargo: BoxItem[] = [];
     const boots: BoxItem[] = [];
     const ends: BoxItem[] = [];
@@ -285,15 +309,29 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
           const colMargin = 3.5;
           const palletGap = 3;
           const palletW = (bayWidth - 2 * colMargin - (per - 1) * palletGap) / per;
-          const palletDepth = depth + 1;
-          for (const load of palletLoads(group.beamLevels.map((lvl) => lvl.height))) {
+          // 48 in stringer length on a 42 in frame: covers both beams plus a short overhang.
+          const palletDepth = depth + 6;
+          for (const load of palletLoads(
+            group.beamLevels.map((lvl) => ({
+              height: lvl.height,
+              faceH: Number.parseFloat(lvl.faceHeight) || 4,
+            })),
+          )) {
             for (let p = 0; p < per; p++) {
               const px = xStart + colMargin + p * (palletW + palletGap) + palletW / 2;
-              const palletBase = load.yBottom + 1.6;
-              addWoodPallet(palletBoards, palletBlocks, px, palletBase, zOffset, palletW, palletDepth);
+              addWoodPallet(
+                palletBoards,
+                palletBottoms,
+                palletStringers,
+                px,
+                load.seatY,
+                zOffset,
+                palletW,
+                palletDepth,
+              );
               cargo.push({
-                position: [px, palletBase + 5.5 + load.cargoH / 2, zOffset],
-                scale: [palletW - 0.5, load.cargoH, palletDepth - 0.5],
+                position: [px, load.seatY + 5.5 + load.cargoH / 2, zOffset],
+                scale: [palletW - 0.5, load.cargoH, palletDepth - 1],
               });
             }
           }
@@ -319,7 +357,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       beams,
       wood,
       palletBoards,
-      palletBlocks,
+      palletBottoms,
+      palletStringers,
       cargo,
       boots,
       ends,
@@ -356,8 +395,9 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       />
       <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} />
       <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} />
-      <InstancedBoxes items={built.palletBoards} color="#d4b483" roughness={0.82} metalness={0.02} />
-      <InstancedBoxes items={built.palletBlocks} color="#b08968" roughness={0.84} metalness={0.02} />
+      <InstancedBoxes items={built.palletBoards} color="#f0d3a4" roughness={0.78} metalness={0.02} />
+      <InstancedBoxes items={built.palletBottoms} color="#e2c08a" roughness={0.8} metalness={0.02} />
+      <InstancedBoxes items={built.palletStringers} color="#c9a36e" roughness={0.84} metalness={0.02} />
       <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} />
       <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} />
       <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} />
