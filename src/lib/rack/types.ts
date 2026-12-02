@@ -97,10 +97,27 @@ export interface ConfigGroup {
   priceAnchors?: Partial<Record<PartKey, PriceAnchor>>;
 }
 
+export interface PlanPoint {
+  xFt: number;
+  yFt: number;
+}
+
+/** An open run of interior wall, in the same feet as the floor plan. */
+export interface InteriorWall {
+  id: string;
+  points: PlanPoint[];
+}
+
 export interface Facility {
   widthFt: number;
   lengthFt: number;
   aisleWidthFt: number;
+  /**
+   * Closed exterior outline. Missing or null means the width × length rectangle.
+   * Points sit inside that rectangle, which is the outline's bounding box.
+   */
+  outline?: PlanPoint[] | null;
+  interiorWalls?: InteriorWall[];
 }
 
 export interface PalletCapacity {

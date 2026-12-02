@@ -5,7 +5,7 @@ import {
   Ruler,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   canvasToFeet,
@@ -18,9 +18,24 @@ import {
   type MarqueeRect,
 } from "@/lib/rack/floorplan";
 import { calculateCapacity } from "@/lib/rack/geometry";
+import {
+  closeToleranceFt,
+  formatPlanLength,
+  hitInteriorWall,
+  isNearPlanPoint,
+  nextPlanPoint,
+  planDistance,
+  rebasePlanPoints,
+} from "@/lib/rack/plan-draw";
 import { useRackStore } from "@/lib/rack/store";
-import type { FloorPlanItem, MeasurementsMode, SafetyType } from "@/lib/rack/types";
+import type { FloorPlanItem, MeasurementsMode, PlanPoint, SafetyType } from "@/lib/rack/types";
 import { backingStoreRatio } from "@/lib/utils";
+
+type DrawSession = {
+  kind: "outline" | "wall";
+  points: PlanPoint[];
+  hover: PlanPoint | null;
+};
 
 const MEASURE_LABEL: Record<MeasurementsMode, string> = {
   selected: "Selected only",
@@ -49,6 +64,21 @@ export function FloorPlanView() {
     starts: Array<{ item: FloorPlanItem; xFt: number; yFt: number }>;
   } | null>(null);
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
+  const [drawSession, setDrawSession] = useState<DrawSession | null>(null);
+  const [squareOn, setSquareOn] = useState(false);
+  const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
+  const drawRef = useRef<DrawSession | null>(null);
+  const squareRef = useRef(false);
+  const shiftRef = useRef(false);
+  const wallRef = useRef<string | null>(null);
+  const rawPointerFt = useRef<PlanPoint | null>(null);
+  const gestureRef = useRef<"draw" | "pinch" | null>(null);
+  const drawActionsRef = useRef({
+    exitDraw: () => {},
+    finishDraw: () => {},
+    undoDrawPoint: () => {},
+    updateDraftHover: (_raw: PlanPoint, _shift?: boolean) => {},
+  });
 
   const groups = useRackStore((s) => s.groups);
   const facility = useRackStore((s) => s.facility);
@@ -96,6 +126,10 @@ export function FloorPlanView() {
       panX: panRef.current.x,
       panY: panRef.current.y,
       marquee: marqueeRef.current,
+      outline: state.facility.outline,
+      interiorWalls: state.facility.interiorWalls ?? [],
+      selectedWallId: wallRef.current,
+      draft: drawRef.current,
     });
     if (zoomLabelRef.current) {
       zoomLabelRef.current.textContent = `${Math.round(zoomRef.current * 100)}%`;
@@ -166,12 +200,102 @@ export function FloorPlanView() {
     return useRackStore.getState().facility.lengthFt;
   }
 
+  function updateDraftHover(raw: PlanPoint, shiftKey = false) {
+    const session = drawRef.current;
+    if (!session) return;
+    rawPointerFt.current = raw;
+    const from = session.points[session.points.length - 1] ?? null;
+    const hover = nextPlanPoint(from, raw, squareRef.current || shiftKey || shiftRef.current);
+    const next = { ...session, hover };
+    drawRef.current = next;
+    setDrawSession(next);
+    redraw();
+  }
+
+  function exitDraw() {
+    drawRef.current = null;
+    rawPointerFt.current = null;
+    gestureRef.current = null;
+    setDrawSession(null);
+    redraw();
+  }
+
+  function startDraw(kind: DrawSession["kind"]) {
+    wallRef.current = null;
+    setSelectedWallId(null);
+    clearSelection();
+    const session: DrawSession = { kind, points: [], hover: null };
+    drawRef.current = session;
+    setDrawSession(session);
+    redraw();
+  }
+
+  function undoDrawPoint() {
+    const session = drawRef.current;
+    if (!session || session.points.length === 0) return;
+    const points = session.points.slice(0, -1);
+    const from = points[points.length - 1] ?? null;
+    const hover = rawPointerFt.current
+      ? nextPlanPoint(from, rawPointerFt.current, squareRef.current || shiftRef.current)
+      : null;
+    const next = { ...session, points, hover };
+    drawRef.current = next;
+    setDrawSession(next);
+    redraw();
+  }
+
+  function finishDraw() {
+    const session = drawRef.current;
+    if (!session) return;
+    if (session.kind === "outline") {
+      if (session.points.length < 3) return;
+      const box = rebasePlanPoints(session.points);
+      if (box.widthFt < 10 || box.lengthFt < 10) return;
+      useRackStore.getState().commitFloorOutline(session.points);
+    } else if (session.points.length >= 2) {
+      useRackStore.getState().addInteriorWall(session.points);
+    } else {
+      return;
+    }
+    exitDraw();
+  }
+
+  function placeDrawPoint() {
+    const session = drawRef.current;
+    const view = viewRef.current;
+    if (!session || !session.hover || !view) return;
+    const hover = session.hover;
+    if (session.kind === "outline" && session.points.length >= 3) {
+      if (isNearPlanPoint(hover, session.points[0], closeToleranceFt(view.scale))) {
+        finishDraw();
+        return;
+      }
+    }
+    const last = session.points[session.points.length - 1];
+    if (last && isNearPlanPoint(last, hover, 0.05)) return;
+    const next = { ...session, points: [...session.points, hover] };
+    drawRef.current = next;
+    setDrawSession(next);
+    redraw();
+  }
+
+  drawActionsRef.current = { exitDraw, finishDraw, undoDrawPoint, updateDraftHover };
+
   function onPointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
     if (e.button === 2) return;
     const pos = pointerPos(e);
     pointersRef.current.set(e.pointerId, pos);
 
+    if (drawRef.current && e.button === 0 && pointersRef.current.size === 1) {
+      gestureRef.current = "draw";
+      const view = viewRef.current;
+      if (view) updateDraftHover(canvasToFeet(pos.x, pos.y, view), e.shiftKey);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (pointersRef.current.size === 2) {
+      gestureRef.current = "pinch";
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       pinchRef.current = {
@@ -204,6 +328,23 @@ export function FloorPlanView() {
       };
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
+    }
+
+    const wallId = hitInteriorWall(
+      ft,
+      state.facility.interiorWalls ?? [],
+      Math.max(1.25, 12 / view.scale),
+    );
+    if (wallId && e.button === 0) {
+      wallRef.current = wallId;
+      setSelectedWallId(wallId);
+      clearSelection();
+      redraw();
+      return;
+    }
+    if (wallRef.current) {
+      wallRef.current = null;
+      setSelectedWallId(null);
     }
 
     const hit = hitTestFloorPlan(ft.xFt, ft.yFt, state.groups, state.safetyElements);
@@ -263,6 +404,13 @@ export function FloorPlanView() {
       pointersRef.current.set(e.pointerId, pointerPos(e));
     }
 
+    if (drawRef.current && pointersRef.current.size < 2) {
+      const viewNow = viewRef.current;
+      if (!viewNow) return;
+      updateDraftHover(canvasToFeet(pointerPos(e).x, pointerPos(e).y, viewNow), e.shiftKey);
+      return;
+    }
+
     if (pointersRef.current.size >= 2 && pinchRef.current) {
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -302,6 +450,16 @@ export function FloorPlanView() {
   function onPointerUp(e: ReactPointerEvent<HTMLCanvasElement>) {
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (
+      drawRef.current &&
+      gestureRef.current === "draw" &&
+      pointersRef.current.size === 0
+    ) {
+      placeDrawPoint();
+      gestureRef.current = null;
+      return;
+    }
+    if (pointersRef.current.size === 0) gestureRef.current = null;
 
     const drag = dragRef.current;
     const view = viewRef.current;
@@ -334,8 +492,40 @@ export function FloorPlanView() {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const state = useRackStore.getState();
 
+      if (drawRef.current) {
+        if (e.key === "Escape") {
+          drawActionsRef.current.exitDraw();
+          return;
+        }
+        if (
+          e.key === "Delete" ||
+          e.key === "Backspace" ||
+          (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey))
+        ) {
+          e.preventDefault();
+          drawActionsRef.current.undoDrawPoint();
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          drawActionsRef.current.finishDraw();
+          return;
+        }
+      }
       if (e.key === "Escape") {
+        if (wallRef.current) {
+          wallRef.current = null;
+          setSelectedWallId(null);
+          redraw();
+        }
         state.clearSelection();
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && wallRef.current) {
+        e.preventDefault();
+        state.removeInteriorWall(wallRef.current);
+        wallRef.current = null;
+        setSelectedWallId(null);
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && state.selectedItems.length > 0) {
@@ -356,8 +546,21 @@ export function FloorPlanView() {
         state.nudgeSelected(dx, dy);
       }
     };
+    const onShift = (e: KeyboardEvent) => {
+      if (e.key !== "Shift") return;
+      shiftRef.current = e.type === "keydown";
+      if (rawPointerFt.current) {
+        drawActionsRef.current.updateDraftHover(rawPointerFt.current, shiftRef.current);
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onShift);
+    window.addEventListener("keydown", onShift);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onShift);
+      window.removeEventListener("keydown", onShift);
+    };
   }, []);
 
   const selectedMeta = (() => {
@@ -395,6 +598,82 @@ export function FloorPlanView() {
       <div className="no-print mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold">Facility floor plan</h2>
+          {drawSession ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={undoDrawPoint}
+                disabled={drawSession.points.length === 0}
+                className="inline-flex h-11 items-center rounded-md border border-border bg-surface px-3 text-sm font-semibold disabled:opacity-40"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                aria-pressed={squareOn}
+                onClick={() => {
+                  squareRef.current = !squareRef.current;
+                  setSquareOn(squareRef.current);
+                  if (rawPointerFt.current) updateDraftHover(rawPointerFt.current);
+                }}
+                className={`inline-flex h-11 items-center rounded-md border px-3 text-sm font-semibold ${
+                  squareOn
+                    ? "border-accent bg-accent text-accent-foreground"
+                    : "border-border bg-surface"
+                }`}
+              >
+                Square
+              </button>
+              <button
+                type="button"
+                onClick={finishDraw}
+                disabled={
+                  drawSession.kind === "outline"
+                    ? drawSession.points.length < 3
+                    : drawSession.points.length < 2
+                }
+                className="inline-flex h-11 items-center rounded-md bg-accent px-3 text-sm font-semibold text-accent-foreground disabled:opacity-40"
+              >
+                Finish
+              </button>
+              <button
+                type="button"
+                onClick={exitDraw}
+                className="inline-flex h-11 items-center rounded-md border border-border bg-surface px-3 text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <span className="font-mono text-xs text-accent">
+                {drawSession.points.length > 0 && drawSession.hover
+                  ? formatPlanLength(
+                      planDistance(
+                        drawSession.points[drawSession.points.length - 1],
+                        drawSession.hover,
+                      ),
+                    )
+                  : drawSession.kind === "outline"
+                    ? "Tap corners"
+                    : "Tap wall points"}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => startDraw("outline")}
+                className="inline-flex h-11 items-center rounded-md bg-accent px-3 text-sm font-semibold text-accent-foreground"
+              >
+                Draw floor plan
+              </button>
+              <button
+                type="button"
+                onClick={() => startDraw("wall")}
+                className="inline-flex h-11 items-center rounded-md border border-border bg-surface px-3 text-sm font-semibold"
+              >
+                Draw walls
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
             <span className="text-muted">Size</span>
             <input
@@ -527,7 +806,23 @@ export function FloorPlanView() {
             + Bollard
           </button>
         </div>
-        {selectedMeta ? (
+        {selectedWallId ? (
+          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
+            <span className="font-semibold text-accent">Interior wall</span>
+            <button
+              type="button"
+              onClick={() => {
+                useRackStore.getState().removeInteriorWall(selectedWallId);
+                wallRef.current = null;
+                setSelectedWallId(null);
+                redraw();
+              }}
+              className="inline-flex h-11 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger"
+            >
+              <Trash2 className="size-4" /> Delete
+            </button>
+          </div>
+        ) : selectedMeta ? (
           <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,28rem)] flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
             <span className="font-semibold text-accent">Selected {selectedMeta}</span>
             <button

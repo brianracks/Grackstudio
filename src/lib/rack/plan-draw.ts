@@ -1,0 +1,160 @@
+import type { Facility, InteriorWall, PlanPoint } from "./types";
+
+/** The floor-plan grid is drawn every 10 ft. Points also land on whole feet. */
+export const PLAN_GRID_FT = 10;
+export const PLAN_FINE_FT = 1;
+const GRID_SNAP_FT = 0.75;
+
+export function snapPlanAxis(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const grid = Math.round(value / PLAN_GRID_FT) * PLAN_GRID_FT;
+  if (Math.abs(value - grid) <= GRID_SNAP_FT) return grid;
+  return Math.round(value / PLAN_FINE_FT) * PLAN_FINE_FT;
+}
+
+export function snapPlanPoint(point: PlanPoint): PlanPoint {
+  return { xFt: snapPlanAxis(point.xFt), yFt: snapPlanAxis(point.yFt) };
+}
+
+/** Keep the new point on a horizontal or vertical line from the previous one. */
+export function orthoPlanPoint(from: PlanPoint, to: PlanPoint): PlanPoint {
+  const dx = Math.abs(to.xFt - from.xFt);
+  const dy = Math.abs(to.yFt - from.yFt);
+  if (dx >= dy) return { xFt: to.xFt, yFt: from.yFt };
+  return { xFt: from.xFt, yFt: to.yFt };
+}
+
+export function nextPlanPoint(from: PlanPoint | null, raw: PlanPoint, ortho: boolean): PlanPoint {
+  const snapped = snapPlanPoint(raw);
+  if (!from || !ortho) return snapped;
+  return snapPlanPoint(orthoPlanPoint(from, snapped));
+}
+
+export function planDistance(a: PlanPoint, b: PlanPoint): number {
+  return Math.hypot(a.xFt - b.xFt, a.yFt - b.yFt);
+}
+
+export function isNearPlanPoint(a: PlanPoint, b: PlanPoint, toleranceFt: number): boolean {
+  return planDistance(a, b) <= toleranceFt;
+}
+
+/** Feet and inches, matching the rest of the app's inch labels. */
+export function formatPlanLength(feet: number): string {
+  const totalIn = Math.round(Math.abs(feet) * 12);
+  const ft = Math.floor(totalIn / 12);
+  const inches = totalIn % 12;
+  return `${ft}'-${inches}"`;
+}
+
+export function planBounds(points: PlanPoint[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  widthFt: number;
+  lengthFt: number;
+} {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.xFt);
+    minY = Math.min(minY, point.yFt);
+    maxX = Math.max(maxX, point.xFt);
+    maxY = Math.max(maxY, point.yFt);
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 0, maxY: 0, widthFt: 0, lengthFt: 0 };
+  }
+  return { minX, minY, maxX, maxY, widthFt: maxX - minX, lengthFt: maxY - minY };
+}
+
+export function rebasePlanPoints(points: PlanPoint[]): {
+  points: PlanPoint[];
+  minX: number;
+  minY: number;
+  widthFt: number;
+  lengthFt: number;
+} {
+  const box = planBounds(points);
+  return {
+    minX: box.minX,
+    minY: box.minY,
+    widthFt: box.widthFt,
+    lengthFt: box.lengthFt,
+    points: points.map((point) => ({
+      xFt: point.xFt - box.minX,
+      yFt: point.yFt - box.minY,
+    })),
+  };
+}
+
+function readPoint(raw: unknown): PlanPoint | null {
+  if (!raw || typeof raw !== "object") return null;
+  const point = raw as Partial<PlanPoint>;
+  if (typeof point.xFt !== "number" || typeof point.yFt !== "number") return null;
+  if (!Number.isFinite(point.xFt) || !Number.isFinite(point.yFt)) return null;
+  return { xFt: point.xFt, yFt: point.yFt };
+}
+
+export function sanitizeOutline(raw: unknown): PlanPoint[] | null {
+  if (!Array.isArray(raw) || raw.length < 3) return null;
+  const points = raw.map(readPoint).filter((point): point is PlanPoint => point !== null);
+  return points.length >= 3 ? points : null;
+}
+
+export function sanitizeInteriorWalls(raw: unknown): InteriorWall[] {
+  if (!Array.isArray(raw)) return [];
+  const walls: InteriorWall[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const wall = item as Partial<InteriorWall>;
+    if (typeof wall.id !== "string" || wall.id.trim() === "") continue;
+    if (!Array.isArray(wall.points)) continue;
+    const points = wall.points.map(readPoint).filter((point): point is PlanPoint => point !== null);
+    if (points.length < 2) continue;
+    walls.push({ id: wall.id, points });
+  }
+  return walls;
+}
+
+export function sanitizeFacility(facility: Facility): Facility {
+  return {
+    ...facility,
+    outline: sanitizeOutline(facility.outline),
+    interiorWalls: sanitizeInteriorWalls(facility.interiorWalls),
+  };
+}
+
+export function distanceToPlanSegment(point: PlanPoint, a: PlanPoint, b: PlanPoint): number {
+  const dx = b.xFt - a.xFt;
+  const dy = b.yFt - a.yFt;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return planDistance(point, a);
+  const t = Math.max(0, Math.min(1, ((point.xFt - a.xFt) * dx + (point.yFt - a.yFt) * dy) / len2));
+  return planDistance(point, { xFt: a.xFt + t * dx, yFt: a.yFt + t * dy });
+}
+
+export function hitInteriorWall(
+  point: PlanPoint,
+  walls: InteriorWall[],
+  toleranceFt: number,
+): string | null {
+  let best: string | null = null;
+  let bestDist = toleranceFt;
+  for (const wall of walls) {
+    for (let i = 1; i < wall.points.length; i++) {
+      const dist = distanceToPlanSegment(point, wall.points[i - 1], wall.points[i]);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = wall.id;
+      }
+    }
+  }
+  return best;
+}
+
+export function closeToleranceFt(scale: number): number {
+  return Math.max(1.5, 14 / Math.max(scale, 0.001));
+}

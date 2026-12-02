@@ -1,9 +1,12 @@
 import { getRowMultiplicity, rowFootprint } from "./geometry";
+import { formatPlanLength, planDistance } from "./plan-draw";
 import type {
   ConfigGroup,
   Facility,
   FloorPlanItem,
+  InteriorWall,
   MeasurementsMode,
+  PlanPoint,
   SafetyElement,
 } from "./types";
 
@@ -70,6 +73,79 @@ export function computeFloorPlanView(
     facPxW,
     facPxL,
   };
+}
+
+function feetToCanvas(point: PlanPoint, view: FloorPlanView): { x: number; y: number } {
+  return {
+    x: view.startX + point.xFt * view.scale,
+    y: view.startY + point.yFt * view.scale,
+  };
+}
+
+function strokePlanLoop(ctx: CanvasRenderingContext2D, view: FloorPlanView, points: PlanPoint[]) {
+  const first = feetToCanvas(points[0], view);
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < points.length; i++) {
+    const next = feetToCanvas(points[i], view);
+    ctx.lineTo(next.x, next.y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function drawPlanChain(
+  ctx: CanvasRenderingContext2D,
+  view: FloorPlanView,
+  points: PlanPoint[],
+  closed: boolean,
+  color: string,
+  width: number,
+) {
+  if (points.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const first = feetToCanvas(points[0], view);
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < points.length; i++) {
+    const next = feetToCanvas(points[i], view);
+    ctx.lineTo(next.x, next.y);
+  }
+  if (closed) ctx.closePath();
+  ctx.stroke();
+  for (const point of points) {
+    const at = feetToCanvas(point, view);
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, Math.max(3, width), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawSegmentLength(
+  ctx: CanvasRenderingContext2D,
+  view: FloorPlanView,
+  from: PlanPoint,
+  to: PlanPoint,
+) {
+  const a = feetToCanvas(from, view);
+  const b = feetToCanvas(to, view);
+  const label = formatPlanLength(planDistance(from, to));
+  ctx.save();
+  ctx.font = "700 12px 'Source Code Pro', monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "#ffffff";
+  ctx.strokeText(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 12);
+  ctx.fillStyle = "#0f1720";
+  ctx.fillText(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 12);
+  ctx.restore();
 }
 
 export function canvasToFeet(
@@ -454,6 +530,14 @@ export function drawFloorPlan(
     panX?: number;
     panY?: number;
     marquee?: MarqueeRect | null;
+    outline?: PlanPoint[] | null;
+    interiorWalls?: InteriorWall[];
+    selectedWallId?: string | null;
+    draft?: {
+      kind: "outline" | "wall";
+      points: PlanPoint[];
+      hover: PlanPoint | null;
+    } | null;
   },
 ): FloorPlanView {
   const {
@@ -468,6 +552,10 @@ export function drawFloorPlan(
     panX = 0,
     panY = 0,
     marquee = null,
+    outline = null,
+    interiorWalls = [],
+    selectedWallId = null,
+    draft = null,
   } = opts;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "#e8eef4";
@@ -500,15 +588,25 @@ export function drawFloorPlan(
   }
   ctx.restore();
 
+  const drawingOutline = draft?.kind === "outline";
+  const exterior = !drawingOutline && outline && outline.length >= 3 ? outline : null;
   ctx.strokeStyle = "#0284c7";
   ctx.lineWidth = 3;
-  ctx.strokeRect(startX, startY, facPxW, facPxL);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (exterior) {
+    strokePlanLoop(ctx, view, exterior);
+  } else if (!drawingOutline) {
+    ctx.strokeRect(startX, startY, facPxW, facPxL);
+  }
 
   ctx.fillStyle = "#0284c7";
   ctx.font = "600 11px 'Source Code Pro', monospace";
   ctx.textAlign = "center";
   ctx.fillText(
-    `${facility.widthFt}' W  ×  ${facility.lengthFt}' L`,
+    exterior
+      ? `Custom outline · ${facility.widthFt}' W  ×  ${facility.lengthFt}' L`
+      : `${facility.widthFt}' W  ×  ${facility.lengthFt}' L`,
     startX + facPxW / 2,
     startY - 10,
   );
@@ -609,6 +707,26 @@ export function drawFloorPlan(
 
   const bounds = computeFacilityItemsBounds(groups, safety);
   drawMeasurements(ctx, view, facility, bounds, selected, measurementsMode);
+
+  for (const wall of interiorWalls) {
+    drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#0f1720", wall.id === selectedWallId ? 3.5 : 2);
+  }
+  if (draft && (draft.points.length > 0 || draft.hover)) {
+    const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
+    const color = draft.kind === "outline" ? "#0284c7" : "#0f1720";
+    drawPlanChain(ctx, view, chain, false, color, draft.kind === "outline" ? 3 : 2);
+    if (draft.points.length > 0 && draft.hover) {
+      const last = draft.points[draft.points.length - 1];
+      drawSegmentLength(ctx, view, last, draft.hover);
+    }
+    if (draft.kind === "outline" && draft.points.length > 0) {
+      const first = feetToCanvas(draft.points[0], view);
+      ctx.fillStyle = "#0284c7";
+      ctx.beginPath();
+      ctx.arc(first.x, first.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   if (marquee) {
     const mx1 = Math.min(marquee.x1, marquee.x2);

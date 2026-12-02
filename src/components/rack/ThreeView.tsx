@@ -377,6 +377,82 @@ function SafetyMesh({ el, origin }: { el: SafetyElement; origin: { xFt: number; 
   );
 }
 
+function WallRun({
+  points,
+  closed,
+  origin,
+  color,
+  thickness,
+  height,
+}: {
+  points: { xFt: number; yFt: number }[];
+  closed: boolean;
+  origin: { xFt: number; yFt: number };
+  color: string;
+  thickness: number;
+  height: number;
+}) {
+  const segments: Array<{ position: [number, number, number]; rotation: number; length: number }> = [];
+  const count = closed ? points.length : points.length - 1;
+  for (let i = 0; i < count; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const dx = (b.xFt - a.xFt) * 12;
+    const dz = (b.yFt - a.yFt) * 12;
+    const length = Math.hypot(dx, dz);
+    if (length < 1) continue;
+    segments.push({
+      position: [
+        ((a.xFt + b.xFt) / 2 - origin.xFt) * 12,
+        height / 2,
+        ((a.yFt + b.yFt) / 2 - origin.yFt) * 12,
+      ],
+      rotation: Math.atan2(-dz, dx),
+      length,
+    });
+  }
+  return (
+    <>
+      {segments.map((segment, index) => (
+        <mesh key={index} position={segment.position} rotation={[0, segment.rotation, 0]}>
+          <boxGeometry args={[segment.length, height, thickness]} />
+          <meshStandardMaterial color={color} roughness={0.7} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+function PlanWalls({ origin }: { origin: { xFt: number; yFt: number } }) {
+  const facility = useRackStore((s) => s.facility);
+  const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
+  const interior = facility.interiorWalls ?? [];
+  if (!outline && interior.length === 0) return null;
+  const exterior =
+    outline ?? [
+      { xFt: 0, yFt: 0 },
+      { xFt: facility.widthFt, yFt: 0 },
+      { xFt: facility.widthFt, yFt: facility.lengthFt },
+      { xFt: 0, yFt: facility.lengthFt },
+    ];
+  return (
+    <>
+      <WallRun points={exterior} closed origin={origin} color="#334155" thickness={6} height={96} />
+      {interior.map((wall) => (
+        <WallRun
+          key={wall.id}
+          points={wall.points}
+          closed={false}
+          origin={origin}
+          color="#0f1720"
+          thickness={4}
+          height={96}
+        />
+      ))}
+    </>
+  );
+}
+
 function Scene() {
   const groups = useRackStore((s) => s.groups);
   const safety = useRackStore((s) => s.safetyElements);
@@ -404,6 +480,7 @@ function Scene() {
       {safety.map((el) => (
         <SafetyMesh key={el.id} el={el} origin={origin} />
       ))}
+      <PlanWalls origin={origin} />
     </>
   );
 }
