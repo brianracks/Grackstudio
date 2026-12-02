@@ -4,6 +4,7 @@ import { Box, PackageOpen, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
+import { guardRailPath } from "@/lib/rack/guard-rail";
 import { palletLoads } from "@/lib/rack/pallet-loads";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import type { ConfigGroup, SafetyElement } from "@/lib/rack/types";
@@ -421,26 +422,42 @@ function SafetyMesh({ el, origin }: { el: SafetyElement; origin: { xFt: number; 
       </mesh>
     );
   }
-  const len = (el.sectionLengthFt || 10) * (el.numSections || 1) * 12;
   const isDouble = el.type === "guard_rail_double";
+  const path = guardRailPath(el);
+  const postH = isDouble ? 43 : 19;
+  const segments = path.segments.map((seg) => {
+    const x1 = (seg.x1 - origin.xFt) * 12;
+    const z1 = (seg.y1 - origin.yFt) * 12;
+    const x2 = (seg.x2 - origin.xFt) * 12;
+    const z2 = (seg.y2 - origin.yFt) * 12;
+    return {
+      position: [(x1 + x2) / 2, 0, (z1 + z2) / 2] as [number, number, number],
+      rotation: Math.atan2(-(z2 - z1), x2 - x1),
+      length: Math.hypot(x2 - x1, z2 - z1),
+    };
+  });
   return (
-    <group position={[dx + len / 2, 0, dz]} rotation={[0, (-el.rotation * Math.PI) / 180, 0]}>
-      <mesh position={[0, isDouble ? 12 : 10, 0]}>
-        <boxGeometry args={[len, 4, 3]} />
-        <meshStandardMaterial color="#eab308" />
-      </mesh>
-      {isDouble ? (
-        <mesh position={[0, 32, 0]}>
-          <boxGeometry args={[len, 4, 3]} />
-          <meshStandardMaterial color="#eab308" />
-        </mesh>
-      ) : null}
-      {Array.from({ length: (el.numSections || 1) + 1 }).map((_, i) => (
+    <group>
+      {segments.map((seg, index) => (
+        <group key={index} position={seg.position} rotation={[0, seg.rotation, 0]}>
+          <mesh position={[0, isDouble ? 12 : 10, 0]}>
+            <boxGeometry args={[seg.length, 4, 3]} />
+            <meshStandardMaterial color="#eab308" />
+          </mesh>
+          {isDouble ? (
+            <mesh position={[0, 32, 0]}>
+              <boxGeometry args={[seg.length, 4, 3]} />
+              <meshStandardMaterial color="#eab308" />
+            </mesh>
+          ) : null}
+        </group>
+      ))}
+      {path.posts.map((post, index) => (
         <mesh
-          key={i}
-          position={[-len / 2 + i * ((el.sectionLengthFt || 10) * 12), isDouble ? 21.5 : 9.5, 0]}
+          key={`post-${index}`}
+          position={[(post.xFt - origin.xFt) * 12, postH / 2, (post.yFt - origin.yFt) * 12]}
         >
-          <boxGeometry args={[4, isDouble ? 43 : 19, 4]} />
+          <boxGeometry args={[4, postH, 4]} />
           <meshStandardMaterial color="#ca8a04" />
         </mesh>
       ))}

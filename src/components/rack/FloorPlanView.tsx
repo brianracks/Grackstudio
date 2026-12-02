@@ -831,11 +831,7 @@ export function FloorPlanView() {
           <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,40rem)] flex-wrap items-end gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
             <span className="mb-2 font-semibold text-accent sm:mb-0">Selected {selectedMeta}</span>
             {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
-              <GuardRailFields
-                index={selected[0].safetyIndex}
-                sectionLengthFt={safety[selected[0].safetyIndex].sectionLengthFt}
-                numSections={safety[selected[0].safetyIndex].numSections}
-              />
+              <GuardRailFields index={selected[0].safetyIndex} />
             ) : null}
             <button
               type="button"

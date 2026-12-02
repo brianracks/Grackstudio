@@ -35,6 +35,12 @@ export interface RowLayout {
   rotation: number;
 }
 
+/** A 90° corner after `afterSection` sections. +90 is clockwise on the plan. */
+export interface RailTurn {
+  afterSection: number;
+  deltaDeg: 90 | -90;
+}
+
 export interface SafetyElement {
   id: string;
   type: SafetyType;
@@ -43,6 +49,8 @@ export interface SafetyElement {
   rotation: number;
   sectionLengthFt: number;
   numSections: number;
+  /** Missing on rails saved before corners existed. */
+  turns?: RailTurn[];
 }
 
 export type FloorPlanItem =
