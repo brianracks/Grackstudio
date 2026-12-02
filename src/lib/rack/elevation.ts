@@ -44,7 +44,9 @@ function layoutElevation(
   const dim = showDimensions ? (narrow ? 16 : 36) : 4;
   // On a phone the callouts sit inside the bay, so they do not steal width from the rack.
   const labels = showLabels && !narrow ? 112 : 4;
-  const gap = narrow ? 8 : Math.min(56, Math.max(24, width * 0.045));
+  // Narrow screens need a little daylight between the side-view post and the
+  // front-elevation post. 22px is enough to separate them without a big scale hit.
+  const gap = narrow ? 22 : Math.min(56, Math.max(28, width * 0.045));
   const scaleW = Math.max(1, width - pad * 2 - dim - gap - labels) / (depth + beam);
   const scaleH = Math.max(1, height - header - caption - 8) / upright;
   const scale = Math.max(0.35, Math.min(scaleW, scaleH));
@@ -207,13 +209,36 @@ export function drawElevation(
     nextX = tmp;
   }
 
+  const sideTitle = "SIDE VIEW";
+  const sideSub = `${group.uprightDepth}" FRAME DEPTH`;
+  const frontTitle = `FRONT ELEVATION (${group.id})`;
+  const frontSub = `${group.beamLength}" CLEAR (${Math.round(group.beamLength / 12)} FT)`;
+  ctx.font = "600 12px 'Source Sans 3', sans-serif";
+  const sideTitleW = ctx.measureText(sideTitle).width;
+  const frontTitleW = ctx.measureText(frontTitle).width;
+  ctx.font = "500 11px 'Source Code Pro', monospace";
+  const sideSubW = ctx.measureText(sideSub).width;
+  const frontSubW = ctx.measureText(frontSub).width;
+  const sideHalf = Math.max(sideTitleW, sideSubW) / 2;
+  const frontHalf = Math.max(frontTitleW, frontSubW) / 2;
+  let sideCaptionX = sideX + sideW / 2;
+  let frontCaptionX = frontX + frontW / 2;
+  const captionGap = 10;
+  if (sideCaptionX + sideHalf + captionGap > frontCaptionX - frontHalf) {
+    const overlap = sideCaptionX + sideHalf + captionGap - (frontCaptionX - frontHalf);
+    sideCaptionX -= overlap / 2;
+    frontCaptionX += overlap / 2;
+  }
+  sideCaptionX = Math.max(sideHalf + 4, Math.min(sideCaptionX, width - sideHalf - 4));
+  frontCaptionX = Math.max(frontHalf + 4, Math.min(frontCaptionX, width - frontHalf - 4));
+
   ctx.fillStyle = "#0f1720";
   ctx.font = "600 12px 'Source Sans 3', sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("SIDE VIEW", sideX + sideW / 2, groundSide + 16);
+  ctx.fillText(sideTitle, sideCaptionX, groundSide + 16);
   ctx.font = "500 11px 'Source Code Pro', monospace";
   ctx.fillStyle = "#0e7490";
-  ctx.fillText(`${group.uprightDepth}" FRAME DEPTH`, sideX + sideW / 2, groundSide + 30);
+  ctx.fillText(sideSub, sideCaptionX, groundSide + 30);
 
   drawUprights(
     ctx,
@@ -344,21 +369,20 @@ export function drawElevation(
   ctx.fillStyle = "#0f1720";
   ctx.font = "600 12px 'Source Sans 3', sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(`FRONT ELEVATION (${group.id})`, frontX + frontW / 2, groundFront + 16);
+  ctx.fillText(frontTitle, frontCaptionX, groundFront + 16);
   ctx.font = "500 11px 'Source Code Pro', monospace";
   ctx.fillStyle = "#0e7490";
-  ctx.fillText(
-    `${group.beamLength}" CLEAR (${Math.round(group.beamLength / 12)} FT)`,
-    frontX + frontW / 2,
-    groundFront + 30,
-  );
+  ctx.fillText(frontSub, frontCaptionX, groundFront + 30);
 
   if (showDimensions) {
     ctx.strokeStyle = "#b45309";
     ctx.fillStyle = "#b45309";
     ctx.lineWidth = 1.2;
     ctx.font = "700 11px 'Source Code Pro', monospace";
-    const dimX = sideX - 16;
+    const dimLabel = `${group.uprightHeight}" (${formatInches(group.uprightHeight)} FRAME)`;
+    const dimMetrics = ctx.measureText(dimLabel);
+    const dimAscent = dimMetrics.actualBoundingBoxAscent || 9;
+    const dimX = sideX - 14;
     ctx.beginPath();
     ctx.moveTo(dimX, groundSide);
     ctx.lineTo(dimX, groundSide - uprightPxH);
@@ -370,10 +394,11 @@ export function drawElevation(
     ctx.lineTo(dimX + 4, groundSide - uprightPxH);
     ctx.stroke();
     ctx.save();
-    ctx.translate(Math.max(11, dimX - 12), groundSide - uprightPxH / 2);
+    // Rotated text grows to the left of the anchor. Keep that edge on the canvas.
+    ctx.translate(Math.max(dimAscent + 3, dimX - 11), groundSide - uprightPxH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.textAlign = "center";
-    ctx.fillText(`${group.uprightHeight}" (${formatInches(group.uprightHeight)} FRAME)`, 0, 0);
+    ctx.fillText(dimLabel, 0, 0);
     ctx.restore();
   }
 
