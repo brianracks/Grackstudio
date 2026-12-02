@@ -53,6 +53,7 @@ export function BomView() {
                   <th className="p-3 font-medium">Description</th>
                   <th className="p-3 font-medium">Part number</th>
                   <th className="p-3 text-center font-medium">Qty</th>
+                  <th className="p-3 text-right font-medium">Steel</th>
                   <th className="p-3 text-right font-medium">Unit</th>
                   <th className="p-3 text-right font-medium">Total</th>
                 </tr>
@@ -83,6 +84,9 @@ export function BomView() {
                       <td className="p-3 text-center font-mono font-semibold tabular-nums">
                         {line.qty.toLocaleString()}
                       </td>
+                      <td className="p-3 text-right font-mono tabular-nums text-muted">
+                        {line.weightLb == null ? "—" : `${line.weightLb.toFixed(1)} lb`}
+                      </td>
                       <td className="p-3 text-right">
                         {editable ? (
                           <input
@@ -110,7 +114,7 @@ export function BomView() {
                 })}
                 {lines.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-muted">
+                    <td colSpan={7} className="p-8 text-center text-muted">
                       Turn on at least one group in the floor plan to build a BOM.
                     </td>
                   </tr>

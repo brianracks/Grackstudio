@@ -62,6 +62,12 @@ export type PartKey =
 export type PartCatalog = Record<PartKey, string>;
 export type PriceCatalog = Record<PartKey, number>;
 
+/** A unit price that belongs to one steel weight. Other sizes scale from it. */
+export interface PriceAnchor {
+  price: number;
+  weightLb: number;
+}
+
 export interface ConfigGroup {
   id: string;
   name: string;
@@ -87,6 +93,8 @@ export interface ConfigGroup {
   beamLevels: BeamLevel[];
   partNumbers: PartCatalog;
   unitPrices: PriceCatalog;
+  /** Set when a price is edited or aligned. Missing on designs saved before steel pricing. */
+  priceAnchors?: Partial<Record<PartKey, PriceAnchor>>;
 }
 
 export interface Facility {
@@ -110,6 +118,8 @@ export interface BomLine {
   partNo: string;
   qty: number;
   unitPrice: number;
+  /** Steel in one piece, when this component is sized. */
+  weightLb: number | null;
   lineTotal: number;
 }
 
