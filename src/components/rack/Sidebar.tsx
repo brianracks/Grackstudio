@@ -11,6 +11,7 @@ import {
   PIN_TYPES,
   ROW_TYPES,
 } from "@/lib/rack/types";
+import { GuardRailFields } from "@/components/rack/GuardRailFields";
 import { evenBeamHeight } from "@/lib/rack/beam-height";
 import { calculateCapacity, getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
@@ -30,6 +31,8 @@ export function Sidebar() {
   const updateBeamLevel = useRackStore((s) => s.updateBeamLevel);
   const nudgeBeamLevel = useRackStore((s) => s.nudgeBeamLevel);
   const addSafetyBarrier = useRackStore((s) => s.addSafetyBarrier);
+  const selectedItems = useRackStore((s) => s.selectedItems);
+  const safetyElements = useRackStore((s) => s.safetyElements);
   const selectedBeamLevelIdx = useRackStore((s) => s.selectedBeamLevelIdx);
   const setSelectedBeamLevelIdx = useRackStore((s) => s.setSelectedBeamLevelIdx);
   const group = useActiveGroup();
@@ -461,6 +464,19 @@ export function Sidebar() {
               <Plus className="size-3" /> Safety bollard
             </Button>
           </div>
+          {(() => {
+            if (selectedItems.length !== 1 || selectedItems[0].type !== "safety") return null;
+            const index = selectedItems[0].safetyIndex;
+            const el = safetyElements[index];
+            if (!el || el.type === "bollard") return null;
+            return (
+              <GuardRailFields
+                index={index}
+                sectionLengthFt={el.sectionLengthFt}
+                numSections={el.numSections}
+              />
+            );
+          })()}
         </section>
       </div>
     </div>

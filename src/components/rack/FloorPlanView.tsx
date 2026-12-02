@@ -17,7 +17,9 @@ import {
   type FloorPlanView as View,
   type MarqueeRect,
 } from "@/lib/rack/floorplan";
+import { GuardRailFields } from "@/components/rack/GuardRailFields";
 import { calculateCapacity } from "@/lib/rack/geometry";
+import { normalizeRailLength, normalizeSectionCount } from "@/lib/rack/guard-rail";
 import {
   closeToleranceFt,
   formatPlanLength,
@@ -587,10 +589,11 @@ export function FloorPlanView() {
       guard_rail_double: "Double guard rail",
       bollard: "Bollard",
     };
-    const len = (el.sectionLengthFt || 10) * (el.numSections || 1);
+    const length = normalizeRailLength(el.sectionLengthFt);
+    const sections = normalizeSectionCount(el.numSections);
     return el.type === "bollard"
       ? `${names[el.type]} · ${el.rotation}°`
-      : `${names[el.type]} · ${len}' · ${el.rotation}°`;
+      : `${names[el.type]} · ${length}' × ${sections} sec · ${el.rotation}°`;
   })();
 
   return (
@@ -823,21 +826,28 @@ export function FloorPlanView() {
             </button>
           </div>
         ) : selectedMeta ? (
-          <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,28rem)] flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
-            <span className="font-semibold text-accent">Selected {selectedMeta}</span>
+          <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,40rem)] flex-wrap items-end gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
+            <span className="mb-2 font-semibold text-accent sm:mb-0">Selected {selectedMeta}</span>
+            {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
+              <GuardRailFields
+                index={selected[0].safetyIndex}
+                sectionLengthFt={safety[selected[0].safetyIndex].sectionLengthFt}
+                numSections={safety[selected[0].safetyIndex].numSections}
+              />
+            ) : null}
             <button
               type="button"
               onClick={() => rotateSelected(45)}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-surface px-2 font-semibold"
+              className="inline-flex h-11 items-center gap-1 rounded-md border border-border bg-surface px-3 font-semibold"
             >
-              <RotateCw className="size-3" /> 45°
+              <RotateCw className="size-4" /> 45°
             </button>
             <button
               type="button"
               onClick={deleteSelectedItems}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-2 font-semibold text-danger"
+              className="inline-flex h-11 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger"
             >
-              <Trash2 className="size-3" /> Delete
+              <Trash2 className="size-4" /> Delete
             </button>
           </div>
         ) : (

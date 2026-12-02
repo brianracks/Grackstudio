@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   alignUnitPrices,
   beamWeightLb,
+  guardRailUnitPrice,
+  guardRailWeightLb,
   referenceWeightLb,
   roundCents,
   setPriceAnchor,
@@ -63,6 +65,14 @@ function group(overrides: Partial<ConfigGroup> = {}): ConfigGroup {
 }
 
 describe("steel prices", () => {
+  it("keeps the 10 ft guard rail at $62 and scales shorter rails", () => {
+    assert.equal(guardRailUnitPrice(10), 62);
+    assert.equal(guardRailUnitPrice(8), 49.6);
+    assert.equal(guardRailUnitPrice(5), 31);
+    assert.equal(guardRailUnitPrice(2), 12.4);
+    assert.equal(guardRailWeightLb(10), 35);
+  });
+
   it("keeps the A1 catalog prices at the reference sizes", () => {
     const priced = alignUnitPrices(group());
     assert.equal(priced.unitPrices.upright, 185);
