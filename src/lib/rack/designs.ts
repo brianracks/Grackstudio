@@ -1,4 +1,4 @@
-import type { ConfigGroup, Facility, SafetyElement } from "./types";
+import type { ConfigGroup, Facility, ManualBomLine, SafetyElement } from "./types";
 
 export const SAVED_DESIGNS_KEY = "rackcraftpro_savedDesigns_v2";
 
@@ -6,6 +6,7 @@ export interface DesignSnapshot {
   groups: ConfigGroup[];
   facility: Facility;
   safetyElements: SafetyElement[];
+  manualBomLines?: ManualBomLine[];
   activeGroupId: string;
   showPallets: boolean;
   showDimensions: boolean;

@@ -109,6 +109,14 @@ export interface PalletCapacity {
   allTotal: number;
 }
 
+export interface ManualBomLine {
+  id: string;
+  description: string;
+  partNo: string;
+  unitPrice: number;
+  qty: number;
+}
+
 export interface BomLine {
   groupId: string;
   groupName: string;

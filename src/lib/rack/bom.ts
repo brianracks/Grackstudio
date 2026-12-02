@@ -1,7 +1,8 @@
 import { getRowMultiplicity, palletsPerBay } from "./geometry";
+import { manualLineToBom } from "./manual-bom";
 import { bomPartNumber } from "./part-numbers";
 import { componentWeightLb, isSizedPart, quoteUnitPrice } from "./steel";
-import type { BomLine, ConfigGroup, PartKey, SafetyElement } from "./types";
+import type { BomLine, ConfigGroup, ManualBomLine, PartKey, SafetyElement } from "./types";
 
 const SAFETY_PRICES = {
   sgrPost: { partNo: "CS-1", price: 35, label: "SGR Post", desc: '19" H guard-rail post' },
@@ -14,6 +15,7 @@ const SAFETY_PRICES = {
 export function computeBom(
   groups: ConfigGroup[],
   safety: SafetyElement[] = [],
+  manual: ManualBomLine[] = [],
 ): {
   lines: BomLine[];
   grandTotal: number;
@@ -43,7 +45,6 @@ export function computeBom(
     const totalRowSpacers =
       faces > 1 ? uprightsPerSingleRow * rowsCount * spacersPerConn * (faces - 1) : 0;
     const totalAnchors = totalUprights * 2;
-    const totalSafetyPins = totalBeams;
     const totalColProt = group.hasColumnProtectors ? totalUprights : 0;
     const totalEndProt = group.hasEndProtectors ? rowsCount * 2 : 0;
 
@@ -82,12 +83,6 @@ export function computeBom(
         desc: `1/2" × 4-1/4" Wedge Anchor Bolt`,
         key: "anchor",
         qty: totalAnchors,
-      },
-      {
-        type: "Universal Safety Pin",
-        desc: "Drop-in Beam Safety Lock Pin",
-        key: "safetyPin",
-        qty: totalSafetyPins,
       },
       {
         type: "Column Base Guard",
@@ -179,6 +174,12 @@ export function computeBom(
     pushSafety("dgrRail", SAFETY_PRICES.dgrRail.label, `${len}' ${SAFETY_PRICES.dgrRail.desc}`, `GR-${len}`, qty, SAFETY_PRICES.dgrRail.price);
   });
   pushSafety("bollard", SAFETY_PRICES.bollard.label, SAFETY_PRICES.bollard.desc, SAFETY_PRICES.bollard.partNo, bollardQty, SAFETY_PRICES.bollard.price);
+
+  for (const extra of manual) {
+    const line = manualLineToBom(extra);
+    grandTotal += line.lineTotal;
+    lines.push(line);
+  }
 
   return { lines, grandTotal };
 }
