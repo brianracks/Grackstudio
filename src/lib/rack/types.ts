@@ -159,6 +159,8 @@ export const BEAM_LENGTHS = [
 ];
 
 export const FRAME_DEPTHS = [
+  { value: 24, label: '24" Deep' },
+  { value: 30, label: '30" Deep' },
   { value: 36, label: '36" Deep' },
   { value: 42, label: '42" Deep (Std)' },
   { value: 48, label: '48" Deep' },
