@@ -56,6 +56,40 @@ function InstancedBoxes({
   );
 }
 
+/** 5.5 in pallet: three top slats, three bottom slats, three stringers. */
+function addWoodPallet(
+  boards: BoxItem[],
+  blocks: BoxItem[],
+  x: number,
+  baseY: number,
+  z: number,
+  width: number,
+  depth: number,
+) {
+  const topT = 0.7;
+  const botT = 0.6;
+  const stringerH = 4.2;
+  const slatD = depth * 0.96;
+  for (let i = 0; i < 3; i++) {
+    const along = (i + 0.5) / 3;
+    boards.push({
+      position: [x - width / 2 + along * width, baseY + botT + stringerH + topT / 2, z],
+      scale: [width * 0.24, topT, slatD],
+    });
+    const bottomAt = i === 0 ? 0.14 : i === 1 ? 0.5 : 0.86;
+    boards.push({
+      position: [x - width / 2 + bottomAt * width, baseY + botT / 2, z],
+      scale: [width * 0.18, botT, slatD],
+    });
+  }
+  for (const along of [0.16, 0.5, 0.84]) {
+    blocks.push({
+      position: [x - width / 2 + along * width, baseY + botT + stringerH / 2, z],
+      scale: [Math.min(3.6, width * 0.12), stringerH, depth * 0.9],
+    });
+  }
+}
+
 function braceItem(
   start: [number, number, number],
   end: [number, number, number],
@@ -89,6 +123,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
     const braces: BoxItem[] = [];
     const beams: BoxItem[] = [];
     const wood: BoxItem[] = [];
+    const palletBoards: BoxItem[] = [];
+    const palletBlocks: BoxItem[] = [];
     const cargo: BoxItem[] = [];
     const boots: BoxItem[] = [];
     const ends: BoxItem[] = [];
@@ -253,12 +289,10 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
           for (const load of palletLoads(group.beamLevels.map((lvl) => lvl.height))) {
             for (let p = 0; p < per; p++) {
               const px = xStart + colMargin + p * (palletW + palletGap) + palletW / 2;
-              wood.push({
-                position: [px, load.yBottom + 3.85, zOffset],
-                scale: [palletW, 1.2, palletDepth],
-              });
+              const palletBase = load.yBottom + 1.6;
+              addWoodPallet(palletBoards, palletBlocks, px, palletBase, zOffset, palletW, palletDepth);
               cargo.push({
-                position: [px, load.yBottom + 4.5 + load.cargoH / 2, zOffset],
+                position: [px, palletBase + 5.5 + load.cargoH / 2, zOffset],
                 scale: [palletW - 0.5, load.cargoH, palletDepth - 0.5],
               });
             }
@@ -284,6 +318,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       braces,
       beams,
       wood,
+      palletBoards,
+      palletBlocks,
       cargo,
       boots,
       ends,
@@ -320,6 +356,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       />
       <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} />
       <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} />
+      <InstancedBoxes items={built.palletBoards} color="#d4b483" roughness={0.82} metalness={0.02} />
+      <InstancedBoxes items={built.palletBlocks} color="#b08968" roughness={0.84} metalness={0.02} />
       <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} />
       <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} />
       <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} />

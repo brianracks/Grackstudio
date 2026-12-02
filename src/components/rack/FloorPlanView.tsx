@@ -793,22 +793,24 @@ export function FloorPlanView() {
           Drag empty space to marquee-select · Ctrl/Cmd-click to toggle · drag any selected item to
           move the group · Space rotates 45° · arrows nudge 1 ft (Shift 0.1) · pinch or scroll to zoom
         </div>
-        <div className="absolute right-3 bottom-3 flex flex-col gap-1.5 sm:hidden">
-          <button
-            type="button"
-            onClick={() => addSafetyBarrier("guard_rail_single")}
-            className="inline-flex h-11 items-center rounded-lg border border-border bg-background/95 px-3 text-xs font-semibold shadow-lg"
-          >
-            + Rail
-          </button>
-          <button
-            type="button"
-            onClick={() => addSafetyBarrier("bollard")}
-            className="inline-flex h-11 items-center rounded-lg border border-border bg-background/95 px-3 text-xs font-semibold shadow-lg"
-          >
-            + Bollard
-          </button>
-        </div>
+        {drawSession ? null : (
+          <div className="absolute right-3 bottom-3 flex flex-col gap-1.5 sm:hidden">
+            <button
+              type="button"
+              onClick={() => addSafetyBarrier("guard_rail_single")}
+              className="inline-flex h-11 items-center rounded-lg border border-border bg-background/95 px-3 text-xs font-semibold shadow-lg"
+            >
+              + Rail
+            </button>
+            <button
+              type="button"
+              onClick={() => addSafetyBarrier("bollard")}
+              className="inline-flex h-11 items-center rounded-lg border border-border bg-background/95 px-3 text-xs font-semibold shadow-lg"
+            >
+              + Bollard
+            </button>
+          </div>
+        )}
         {selectedWallId ? (
           <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
             <span className="font-semibold text-accent">Interior wall</span>
