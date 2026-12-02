@@ -470,11 +470,7 @@ export function Sidebar() {
             const el = safetyElements[index];
             if (!el || el.type === "bollard") return null;
             return (
-              <GuardRailFields
-                index={index}
-                sectionLengthFt={el.sectionLengthFt}
-                numSections={el.numSections}
-              />
+              <GuardRailFields index={index} />
             );
           })()}
         </section>

@@ -1,4 +1,5 @@
 import { getRowMultiplicity, rowFootprint } from "./geometry";
+import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
 import { formatPlanLength, planDistance } from "./plan-draw";
 import type {
   ConfigGroup,
@@ -190,11 +191,6 @@ function rotatedAabb(
   return { minX, maxX, minY, maxY };
 }
 
-function safetyFootprint(el: SafetyElement): { lengthFt: number; depthFt: number } {
-  if (el.type === "bollard") return { lengthFt: 1.5, depthFt: 1.5 };
-  return { lengthFt: (el.sectionLengthFt || 10) * (el.numSections || 1), depthFt: 1.5 };
-}
-
 export function computeFacilityItemsBounds(
   groups: ConfigGroup[],
   safety: SafetyElement[],
@@ -219,15 +215,22 @@ export function computeFacilityItemsBounds(
   });
 
   safety.forEach((el, sIdx) => {
-    const { lengthFt, depthFt } = safetyFootprint(el);
-    const cX = el.type === "bollard" ? el.xFt : el.xFt + lengthFt / 2;
-    const cY = el.type === "bollard" ? el.yFt : el.yFt + depthFt / 2;
-    const box = rotatedAabb(cX, cY, lengthFt, depthFt, el.rotation || 0);
+    if (el.type === "bollard") {
+      const box = rotatedAabb(el.xFt, el.yFt, 1.5, 1.5, 0);
+      items.push({
+        item: { type: "safety", safetyIndex: sIdx },
+        kind: el.type,
+        cX: el.xFt,
+        cY: el.yFt,
+        ...box,
+      });
+      return;
+    }
+    const box = guardRailBounds(el);
+    if (!box) return;
     items.push({
       item: { type: "safety", safetyIndex: sIdx },
       kind: el.type,
-      cX,
-      cY,
       ...box,
     });
   });
@@ -248,17 +251,7 @@ export function hitTestFloorPlan(
       if (distSq <= 9) return { type: "safety", safetyIndex: s };
       continue;
     }
-    const totalLenFt = (el.sectionLengthFt || 10) * (el.numSections || 1);
-    const centerX = el.xFt + totalLenFt / 2;
-    const centerY = el.yFt + 0.75;
-    const rad = (-el.rotation * Math.PI) / 180;
-    const dx = mouseFtX - centerX;
-    const dy = mouseFtY - centerY;
-    const localX = dx * Math.cos(rad) - dy * Math.sin(rad);
-    const localY = dx * Math.sin(rad) + dy * Math.cos(rad);
-    if (Math.abs(localX) <= totalLenFt / 2 + 2.5 && Math.abs(localY) <= 3) {
-      return { type: "safety", safetyIndex: s };
-    }
+    if (guardRailHit(el, mouseFtX, mouseFtY)) return { type: "safety", safetyIndex: s };
   }
 
   for (let g = groups.length - 1; g >= 0; g--) {
@@ -479,38 +472,47 @@ function drawSafetyElement(
       ctx.stroke();
     }
   } else {
-    const secLenFt = el.sectionLengthFt || 10;
-    const numSec = el.numSections || 1;
-    const totalLenFt = secLenFt * numSec;
-    const railPxLen = totalLenFt * scale;
-    const railPxWidth = Math.max(8, scale * 0.8);
-    const centerPxX = startX + (el.xFt + totalLenFt / 2) * scale;
-    const centerPxY = startY + (el.yFt + 0.75) * scale;
-    ctx.translate(centerPxX, centerPxY);
-    ctx.rotate((el.rotation * Math.PI) / 180);
-    ctx.translate(-railPxLen / 2, -railPxWidth / 2);
+    const path = guardRailPath(el);
+    const doubled = el.type === "guard_rail_double";
+    const railPxWidth = Math.max(5, scale * (doubled ? 0.35 : 0.7));
     ctx.fillStyle = selected ? "#38bdf8" : "#eab308";
     ctx.strokeStyle = "#0f1720";
     ctx.lineWidth = 1.5;
-    ctx.fillRect(0, 0, railPxLen, railPxWidth);
-    ctx.strokeRect(0, 0, railPxLen, railPxWidth);
-    ctx.fillStyle = "#ca8a04";
-    const secPxW = secLenFt * scale;
-    for (let p = 0; p <= numSec; p++) {
-      const px = p * secPxW;
-      ctx.fillRect(px - 3, -2, 6, railPxWidth + 4);
-      ctx.strokeRect(px - 3, -2, 6, railPxWidth + 4);
+    for (const seg of path.segments) {
+      const a = feetToCanvas({ xFt: seg.x1, yFt: seg.y1 }, view);
+      const b = feetToCanvas({ xFt: seg.x2, yFt: seg.y2 }, view);
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(ang);
+      if (doubled) {
+        ctx.fillRect(0, -railPxWidth - 2, len, railPxWidth);
+        ctx.strokeRect(0, -railPxWidth - 2, len, railPxWidth);
+        ctx.fillRect(0, 2, len, railPxWidth);
+        ctx.strokeRect(0, 2, len, railPxWidth);
+      } else {
+        ctx.fillRect(0, -railPxWidth / 2, len, railPxWidth);
+        ctx.strokeRect(0, -railPxWidth / 2, len, railPxWidth);
+      }
+      ctx.restore();
     }
-    ctx.fillStyle = "#0f1720";
-    ctx.font = "700 8px 'Source Code Pro', monospace";
-    ctx.textAlign = "center";
-    const tag = el.type === "guard_rail_double" ? "DGR" : "SGR";
-    ctx.fillText(`${tag} (${totalLenFt}')`, railPxLen / 2, railPxWidth / 2 + 3);
-    if (selected) {
-      ctx.strokeStyle = "#15803d";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([3, 3]);
-      ctx.strokeRect(-5, -5, railPxLen + 10, railPxWidth + 10);
+    ctx.fillStyle = "#ca8a04";
+    for (const post of path.posts) {
+      const at = feetToCanvas(post, view);
+      const postW = Math.max(6, scale * 0.55);
+      ctx.fillRect(at.x - postW / 2, at.y - postW / 2, postW, postW);
+      ctx.strokeRect(at.x - postW / 2, at.y - postW / 2, postW, postW);
+    }
+    if (path.segments.length > 0) {
+      const seg = path.segments[0];
+      const a = feetToCanvas({ xFt: seg.x1, yFt: seg.y1 }, view);
+      const b = feetToCanvas({ xFt: seg.x2, yFt: seg.y2 }, view);
+      ctx.fillStyle = "#0f1720";
+      ctx.font = "700 8px 'Source Code Pro', monospace";
+      ctx.textAlign = "center";
+      const tag = doubled ? "DGR" : "SGR";
+      ctx.fillText(tag, (a.x + b.x) / 2, (a.y + b.y) / 2 - 10);
     }
   }
   ctx.restore();

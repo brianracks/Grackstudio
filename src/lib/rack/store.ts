@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
+import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
@@ -525,9 +526,15 @@ export const useRackStore = create<RackStore>()(
 
       patchSafetyElement: (index, patch) => {
         set({
-          safetyElements: get().safetyElements.map((el, i) =>
-            i === index ? { ...el, ...patch } : el,
-          ),
+          safetyElements: get().safetyElements.map((el, i) => {
+            if (i !== index) return el;
+            const next = { ...el, ...patch };
+            if (next.type === "bollard") return next;
+            next.sectionLengthFt = normalizeRailLength(next.sectionLengthFt);
+            next.numSections = normalizeSectionCount(next.numSections);
+            next.turns = normalizeTurns(next.turns, next.numSections);
+            return next;
+          }),
         });
       },
 
