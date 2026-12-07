@@ -55,7 +55,28 @@ export interface SafetyElement {
 
 export type FloorPlanItem =
   | { type: "rack"; groupIndex: number; rowIndex: number }
-  | { type: "safety"; safetyIndex: number };
+  | { type: "safety"; safetyIndex: number }
+  | { type: "feature"; featureId: string };
+
+export type BuildingFeatureKind = "dock_door" | "man_door" | "column" | "elec_panel" | "fire_riser";
+
+/** Opening named the way a door schedule writes it. */
+export type ManDoorSize = "3-0-single" | "3-0-double" | "6-0-double" | "3-6-single";
+
+/**
+ * A building object drawn on the plan and in the studio.
+ * `size` is feet for a dock door and an electrical panel, and inches for a column.
+ */
+export interface BuildingFeature {
+  id: string;
+  kind: BuildingFeatureKind;
+  xFt: number;
+  yFt: number;
+  rotation: number;
+  label: string;
+  size: number;
+  manDoor?: ManDoorSize;
+}
 
 export type PartKey =
   | "upright"

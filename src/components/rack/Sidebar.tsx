@@ -11,6 +11,7 @@ import {
   PIN_TYPES,
   ROW_TYPES,
 } from "@/lib/rack/types";
+import { BuildingFeaturesSection } from "@/components/rack/BuildingFeaturesSection";
 import { GuardRailFields } from "@/components/rack/GuardRailFields";
 import { evenBeamHeight } from "@/lib/rack/beam-height";
 import { calculateCapacity, getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
@@ -474,6 +475,8 @@ export function Sidebar() {
             );
           })()}
         </section>
+
+        <BuildingFeaturesSection />
       </div>
     </div>
   );

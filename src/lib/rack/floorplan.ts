@@ -1,7 +1,18 @@
+import {
+  FEATURE_TITLES,
+  clearanceCallout,
+  featureClearanceCorners,
+  featureClearanceOverlaps,
+  featureContains,
+  featureMetrics,
+  rackRuns,
+} from "./building-features";
 import { getRowMultiplicity, rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
 import { formatPlanLength, planDistance } from "./plan-draw";
 import type {
+  BuildingFeature,
+  BuildingFeatureKind,
   ConfigGroup,
   Facility,
   FloorPlanItem,
@@ -28,7 +39,7 @@ export interface MarqueeRect {
 
 export interface FacilityItemBounds {
   item: FloorPlanItem;
-  kind: "rack" | SafetyElement["type"];
+  kind: "rack" | SafetyElement["type"] | BuildingFeatureKind;
   minX: number;
   maxX: number;
   minY: number;
@@ -44,6 +55,9 @@ export function sameFloorPlanItem(a: FloorPlanItem, b: FloorPlanItem): boolean {
   }
   if (a.type === "safety" && b.type === "safety") {
     return a.safetyIndex === b.safetyIndex;
+  }
+  if (a.type === "feature" && b.type === "feature") {
+    return a.featureId === b.featureId;
   }
   return false;
 }
@@ -209,6 +223,7 @@ function rotatedAabb(
 export function computeFacilityItemsBounds(
   groups: ConfigGroup[],
   safety: SafetyElement[],
+  features: BuildingFeature[] = [],
 ): FacilityItemBounds[] {
   const items: FacilityItemBounds[] = [];
 
@@ -250,6 +265,24 @@ export function computeFacilityItemsBounds(
     });
   });
 
+  for (const feature of features) {
+    const metrics = featureMetrics(feature);
+    const box = rotatedAabb(
+      feature.xFt,
+      feature.yFt,
+      metrics.widthFt,
+      metrics.depthFt,
+      feature.rotation || 0,
+    );
+    items.push({
+      item: { type: "feature", featureId: feature.id },
+      kind: feature.kind,
+      cX: feature.xFt,
+      cY: feature.yFt,
+      ...box,
+    });
+  }
+
   return items;
 }
 
@@ -258,7 +291,15 @@ export function hitTestFloorPlan(
   mouseFtY: number,
   groups: ConfigGroup[],
   safety: SafetyElement[],
+  features: BuildingFeature[] = [],
 ): FloorPlanItem | null {
+  for (let i = features.length - 1; i >= 0; i--) {
+    const feature = features[i];
+    if (featureContains(feature, mouseFtX, mouseFtY)) {
+      return { type: "feature", featureId: feature.id };
+    }
+  }
+
   for (let s = safety.length - 1; s >= 0; s--) {
     const el = safety[s];
     if (el.type === "bollard") {
@@ -295,6 +336,7 @@ export function itemsInMarquee(
   view: FloorPlanView,
   groups: ConfigGroup[],
   safety: SafetyElement[],
+  features: BuildingFeature[] = [],
 ): FloorPlanItem[] {
   const ft1 = canvasToFeet(marquee.x1, marquee.y1, view);
   const ft2 = canvasToFeet(marquee.x2, marquee.y2, view);
@@ -302,7 +344,7 @@ export function itemsInMarquee(
   const maxX = Math.max(ft1.xFt, ft2.xFt);
   const minY = Math.min(ft1.yFt, ft2.yFt);
   const maxY = Math.max(ft1.yFt, ft2.yFt);
-  return computeFacilityItemsBounds(groups, safety)
+  return computeFacilityItemsBounds(groups, safety, features)
     .filter((it) => it.minX < maxX && it.maxX > minX && it.minY < maxY && it.maxY > minY)
     .map((it) => it.item);
 }
@@ -533,6 +575,126 @@ function drawSafetyElement(
   ctx.restore();
 }
 
+const FEATURE_FILL: Record<BuildingFeatureKind, string> = {
+  dock_door: "#0284c7",
+  man_door: "#d6d3d1",
+  column: "#64748b",
+  elec_panel: "#6b7280",
+  fire_riser: "#dc2626",
+};
+
+function drawHaloText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+) {
+  ctx.font = "700 10px 'Source Code Pro', monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "#ffffff";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function drawBuildingFeature(
+  ctx: CanvasRenderingContext2D,
+  view: FloorPlanView,
+  feature: BuildingFeature,
+  groups: ConfigGroup[],
+  selected: boolean,
+) {
+  const metrics = featureMetrics(feature);
+  const zone = featureClearanceCorners(feature);
+  const overlap = featureClearanceOverlaps(feature, rackRuns(groups));
+  if (zone && zone.length > 0) {
+    const first = feetToCanvas(zone[0], view);
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < zone.length; i++) {
+      const next = feetToCanvas(zone[i], view);
+      ctx.lineTo(next.x, next.y);
+    }
+    ctx.closePath();
+    ctx.save();
+    ctx.fillStyle = overlap ? "rgba(217, 119, 6, 0.28)" : "rgba(14, 165, 233, 0.12)";
+    ctx.strokeStyle = overlap ? "#b45309" : "#0284c7";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    let zx = 0;
+    let zy = 0;
+    for (const point of zone) {
+      zx += point.xFt;
+      zy += point.yFt;
+    }
+    const at = feetToCanvas({ xFt: zx / zone.length, yFt: zy / zone.length }, view);
+    const callout = overlap ? "Rack in clearance" : clearanceCallout(feature);
+    if (callout) drawHaloText(ctx, callout, at.x, at.y, overlap ? "#9a3412" : "#0369a1");
+    ctx.restore();
+  }
+
+  const at = feetToCanvas({ xFt: feature.xFt, yFt: feature.yFt }, view);
+  const w = Math.max(4, metrics.widthFt * view.scale);
+  const d = Math.max(4, metrics.depthFt * view.scale);
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.rotate((feature.rotation * Math.PI) / 180);
+  ctx.fillStyle = selected ? "#38bdf8" : FEATURE_FILL[feature.kind];
+  ctx.strokeStyle = "#0f1720";
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(-w / 2, -d / 2, w, d);
+  ctx.strokeRect(-w / 2, -d / 2, w, d);
+  if (feature.kind === "column") {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, -d / 2);
+    ctx.lineTo(w / 2, d / 2);
+    ctx.moveTo(w / 2, -d / 2);
+    ctx.lineTo(-w / 2, d / 2);
+    ctx.stroke();
+  } else if (feature.kind === "dock_door") {
+    ctx.strokeStyle = "#e0f2fe";
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 4; i++) {
+      const y = -d / 2 + (d * i) / 5;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + 1, y);
+      ctx.lineTo(w / 2 - 1, y);
+      ctx.stroke();
+    }
+  } else if (feature.kind === "man_door" && feature.manDoor !== "3-0-single" && feature.manDoor !== "3-6-single") {
+    ctx.beginPath();
+    ctx.moveTo(0, -d / 2);
+    ctx.lineTo(0, d / 2);
+    ctx.stroke();
+  } else if (feature.kind === "fire_riser") {
+    ctx.fillStyle = "#7f1d1d";
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3, Math.min(w, d) * 0.28), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (selected) {
+    ctx.strokeStyle = "#15803d";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(-w / 2 - 5, -d / 2 - 5, w + 10, d + 10);
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+  drawHaloText(
+    ctx,
+    feature.label || FEATURE_TITLES[feature.kind],
+    at.x,
+    at.y - d / 2 - 12,
+    "#0f1720",
+  );
+}
+
 export function drawFloorPlan(
   ctx: CanvasRenderingContext2D,
   opts: {
@@ -542,6 +704,7 @@ export function drawFloorPlan(
     facility: Facility;
     selected: FloorPlanItem[];
     safety: SafetyElement[];
+    features?: BuildingFeature[];
     measurementsMode: MeasurementsMode;
     zoom?: number;
     panX?: number;
@@ -564,6 +727,7 @@ export function drawFloorPlan(
     facility,
     selected,
     safety,
+    features = [],
     measurementsMode,
     zoom = 1,
     panX = 0,
@@ -743,7 +907,17 @@ export function drawFloorPlan(
     );
   });
 
-  const bounds = computeFacilityItemsBounds(groups, safety);
+  for (const feature of features) {
+    drawBuildingFeature(
+      ctx,
+      view,
+      feature,
+      groups,
+      isItemSelected({ type: "feature", featureId: feature.id }, selected),
+    );
+  }
+
+  const bounds = computeFacilityItemsBounds(groups, safety, features);
   drawMeasurements(ctx, view, facility, bounds, selected, measurementsMode);
 
   for (const wall of interiorWalls) {
