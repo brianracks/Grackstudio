@@ -96,7 +96,19 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <Button
+          type="button"
+          size="lg"
+          className="px-2.5 sm:px-3"
+          onClick={() => {
+            if (!window.confirm("Start a new layout? This clears your current design.")) return;
+            resetDemo();
+            toast.success("New layout started");
+          }}
+        >
+          New Layout
+        </Button>
         <div className="relative" ref={menuRef}>
           <Button
             variant="secondary"

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
+import { freshWorkingDesign } from "./fresh-design";
 import { evenBeamHeight } from "./beam-height";
 import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
@@ -45,6 +46,8 @@ interface RackState {
   measurementsMode: MeasurementsMode;
   currentDesignName: string | null;
   selectedBeamLevelIdx: number | null;
+  /** Bumps when New Layout runs so the 3D camera returns to the start view. */
+  viewReset: number;
 }
 
 interface RackActions {
@@ -126,10 +129,6 @@ interface RackActions {
 
 export type RackStore = RackState & RackActions;
 
-function cloneDemo(): ConfigGroup[] {
-  return structuredClone(DEMO_GROUPS);
-}
-
 function layout(groups: ConfigGroup[], aisle: number): ConfigGroup[] {
   return ensureRowLayouts(groups.map((g, i) => hydrateGroup(g, i)), aisle);
 }
@@ -163,21 +162,8 @@ function getItemPos(
 export const useRackStore = create<RackStore>()(
   persist(
     (set, get) => ({
-      groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
-      activeGroupId: "A1",
-      activeTab: "elevation",
-      facility: { ...DEFAULT_FACILITY },
-      showDimensions: true,
-      showLabels: true,
-      showPallets: true,
-      autoRotate: false,
-      selectedItems: [],
-      safetyElements: [],
-      buildingFeatures: [],
-      manualBomLines: [],
-      measurementsMode: "selected",
-      currentDesignName: null,
-      selectedBeamLevelIdx: null,
+      ...freshWorkingDesign(),
+      viewReset: 0,
 
       setTab: (activeTab) => set({ activeTab }),
 
@@ -771,14 +757,8 @@ export const useRackStore = create<RackStore>()(
 
       resetDemo: () =>
         set({
-          groups: layout(cloneDemo(), DEFAULT_FACILITY.aisleWidthFt),
-          activeGroupId: "A1",
-          facility: { ...DEFAULT_FACILITY },
-          safetyElements: [],
-          buildingFeatures: [],
-          manualBomLines: [],
-          selectedItems: [],
-          currentDesignName: null,
+          ...freshWorkingDesign(),
+          viewReset: get().viewReset + 1,
         }),
 
       updatePartNumber: (groupId, key, val) =>

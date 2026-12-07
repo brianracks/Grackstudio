@@ -757,6 +757,7 @@ function Scene() {
 
 function CameraRig({ resetKey }: { resetKey: number }) {
   const facility = useRackStore((s) => s.facility);
+  const viewReset = useRackStore((s) => s.viewReset);
   const { camera, controls, invalidate, size } = useThree();
 
   useLayoutEffect(() => {
@@ -778,7 +779,7 @@ function CameraRig({ resetKey }: { resetKey: number }) {
       ctrl.update?.();
     }
     invalidate();
-  }, [camera, controls, facility, invalidate, resetKey, size.width, size.height]);
+  }, [camera, controls, facility, invalidate, resetKey, size.height, size.width, viewReset]);
 
   return null;
 }

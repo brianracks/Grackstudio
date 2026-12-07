@@ -1,5 +1,5 @@
-import type { ConfigGroup, Facility, SafetyElement } from "./types";
-import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES } from "./types";
+import type { ConfigGroup, Facility, SafetyElement } from "./types.ts";
+import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES } from "./types.ts";
 
 export const DEFAULT_FACILITY: Facility = {
   widthFt: 120,
