@@ -1,7 +1,7 @@
-import { refreshPartNumbers } from "./part-numbers";
-import { alignUnitPrices } from "./steel";
-import type { ConfigGroup, PalletCapacity, RowLayout, RowMultiplicity } from "./types";
-import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES, GROUP_COLORS } from "./types";
+import { refreshPartNumbers } from "./part-numbers.ts";
+import { alignUnitPrices } from "./steel.ts";
+import type { ConfigGroup, PalletCapacity, RowLayout, RowMultiplicity } from "./types.ts";
+import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES, GROUP_COLORS } from "./types.ts";
 
 export function palletsPerBay(beamLength: number): number {
   return beamLength >= 144 ? 3 : 2;
