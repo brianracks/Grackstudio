@@ -783,4 +783,4 @@ export function drawFloorPlan(
   }
 
   return view;
-}
+} 
