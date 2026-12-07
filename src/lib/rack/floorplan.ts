@@ -149,6 +149,21 @@ function drawSegmentLength(
   ctx.restore();
 }
 
+function drawChainSegmentLengths(
+  ctx: CanvasRenderingContext2D,
+  view: FloorPlanView,
+  points: PlanPoint[],
+  closed: boolean,
+) {
+  if (points.length < 2) return;
+  for (let i = 1; i < points.length; i++) {
+    drawSegmentLength(ctx, view, points[i - 1], points[i]);
+  }
+  if (closed && points.length > 2) {
+    drawSegmentLength(ctx, view, points[points.length - 1], points[0]);
+  }
+}
+
 export function canvasToFeet(
   x: number,
   y: number,
@@ -598,8 +613,29 @@ export function drawFloorPlan(
   ctx.lineCap = "round";
   if (exterior) {
     strokePlanLoop(ctx, view, exterior);
+    drawChainSegmentLengths(ctx, view, exterior, true);
   } else if (!drawingOutline) {
     ctx.strokeRect(startX, startY, facPxW, facPxL);
+    ctx.save();
+    ctx.font = "700 12px 'Source Code Pro', monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#ffffff";
+    ctx.fillStyle = "#0f1720";
+    const horizontalTop = formatPlanLength(facility.widthFt);
+    const horizontalBottom = formatPlanLength(facility.widthFt);
+    const verticalLeft = formatPlanLength(facility.lengthFt);
+    const verticalRight = formatPlanLength(facility.lengthFt);
+    ctx.strokeText(horizontalTop, startX + facPxW / 2, startY - 12);
+    ctx.fillText(horizontalTop, startX + facPxW / 2, startY - 12);
+    ctx.strokeText(horizontalBottom, startX + facPxW / 2, startY + facPxL + 12);
+    ctx.fillText(horizontalBottom, startX + facPxW / 2, startY + facPxL + 12);
+    ctx.strokeText(verticalLeft, startX - 12, startY + facPxL / 2);
+    ctx.fillText(verticalLeft, startX - 12, startY + facPxL / 2);
+    ctx.strokeText(verticalRight, startX + facPxW + 12, startY + facPxL / 2);
+    ctx.fillText(verticalRight, startX + facPxW + 12, startY + facPxL / 2);
+    ctx.restore();
   }
 
   ctx.fillStyle = "#0284c7";
@@ -712,6 +748,7 @@ export function drawFloorPlan(
 
   for (const wall of interiorWalls) {
     drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#9ca3af", wall.id === selectedWallId ? 3.5 : 2);
+    drawChainSegmentLengths(ctx, view, wall.points, false);
   }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
