@@ -160,7 +160,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
     const wires: BoxItem[] = [];
 
     for (let r = 0; r < numSub; r++) {
-      const zOffset = r * (depth + flueGap);
+      const totalDepth = numSub * depth + (numSub - 1) * flueGap;
+      const zOffset = r * (depth + flueGap) - totalDepth / 2 + depth / 2;
       const pickZ = zOffset + depth / 2;
       const rearZ = zOffset - depth / 2;
       // One diagonal per panel (Z-brace). Odd sub-rows mirror so
@@ -546,14 +547,15 @@ function Scene() {
   const safety = useRackStore((s) => s.safetyElements);
   const showPallets = useRackStore((s) => s.showPallets);
   const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
-  const origin = visible[0]?.rowLayouts[0] ?? { xFt: 15, yFt: 15, rotation: 0 };
+  const origin = { xFt: 0, yFt: 0, rotation: 0 };
 
   return (
     <>
       {visible.map((group) =>
         group.rowLayouts.map((row, rIdx) => {
-          const dx = (row.xFt - origin.xFt) * 12;
-          const dz = (row.yFt - origin.yFt) * 12;
+          const { lengthFt, depthFt } = rowFootprint(group);
+          const dx = (row.xFt + lengthFt / 2 - origin.xFt) * 12;
+          const dz = (row.yFt + depthFt / 2 - origin.yFt) * 12;
           return (
             <group
               key={`${group.id}-${row.id}-${rIdx}`}
