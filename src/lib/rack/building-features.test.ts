@@ -2,16 +2,21 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   BUILDING_FEATURES_QUOTED,
+  WALL_HEIGHT_IN,
   buildFeature,
   clearanceCallout,
   featureClearanceCorners,
   featureClearanceOverlaps,
   featureMetrics,
+  featureWallMount,
   manDoorWidth,
   nextFeatureLabel,
+  openingsOnSegment,
   rackRuns,
   sanitizeBuildingFeatures,
   snapFeatureToWall,
+  studioCamera,
+  wallCutPieces,
 } from "./building-features.ts";
 import type { BuildingFeature } from "./types.ts";
 
@@ -155,5 +160,61 @@ describe("building features", () => {
     assert.equal(kept[1].kind, "column");
     assert.equal(kept[1].size, 12);
     assert.equal(kept[1].label, "COL");
+  });
+
+  it("mounts a wall door on the wall centerline and cuts an opening", () => {
+    const door = feature({
+      kind: "dock_door",
+      size: 9,
+      xFt: 0.25,
+      yFt: 40,
+      rotation: 270,
+    });
+    const mount = featureWallMount(door, facility);
+    assert.ok(mount);
+    assert.ok(Math.abs(mount.xFt) < 1e-6);
+    assert.equal(mount.yFt, 40);
+    assert.equal(mount.thicknessIn, 6);
+    assert.equal(mount.depthIn, 8);
+    const openings = openingsOnSegment(mount.segmentId, [door], facility);
+    assert.equal(openings.length, 1);
+    assert.equal(openings[0].widthIn, 108);
+    const pieces = wallCutPieces(80 * 12, WALL_HEIGHT_IN, openings);
+    assert.equal(pieces.length, 2);
+    assert.ok(pieces.every((piece) => piece.heightIn === WALL_HEIGHT_IN));
+    const covered = pieces.reduce((sum, piece) => sum + piece.lengthIn, 0);
+    assert.ok(Math.abs(covered - (80 * 12 - 108)) < 1);
+  });
+
+  it("leaves a lintel over a man door that is shorter than the wall", () => {
+    const pieces = wallCutPieces(400, WALL_HEIGHT_IN, [
+      { alongIn: 200, widthIn: 36, heightIn: 84 },
+    ]);
+    const lintel = pieces.find((piece) => piece.heightIn < WALL_HEIGHT_IN);
+    assert.ok(lintel);
+    assert.equal(lintel.heightIn, WALL_HEIGHT_IN - 84);
+    assert.equal(lintel.yIn, (84 + WALL_HEIGHT_IN) / 2);
+  });
+
+  it("aims the studio camera from the south at a low angle that fits the building", () => {
+    for (const aspect of [16 / 9, 0.46]) {
+      const view = studioCamera(facility, aspect);
+      const [x, y, z] = view.position;
+      const [tx, ty, tz] = view.target;
+      assert.ok(Math.abs(x - tx) < 1e-6);
+      assert.ok(z > facility.lengthFt * 12);
+      const elevation = (Math.atan2(y - ty, z - tz) * 180) / Math.PI;
+      assert.ok(elevation > 25 && elevation < 35, `elevation ${elevation} at aspect ${aspect}`);
+      const halfW = (facility.widthFt * 12) / 2;
+      const halfD = (facility.lengthFt * 12) / 2;
+      const distance = z - tz;
+      const near = distance - halfD;
+      const cornerAngle = (Math.atan(halfW / near) * 180) / Math.PI;
+      const vFov = 40;
+      const hFov =
+        (2 * Math.atan(Math.tan((vFov * Math.PI) / 180 / 2) * Math.max(0.35, aspect)) * 180) /
+        Math.PI;
+      assert.ok(cornerAngle < hFov / 2, `south corner ${cornerAngle} vs fov ${hFov / 2}`);
+    }
   });
 });
