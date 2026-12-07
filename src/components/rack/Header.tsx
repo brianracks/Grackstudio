@@ -16,6 +16,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const resetDemo = useRackStore((s) => s.resetDemo);
   const facility = useRackStore((s) => s.facility);
   const safetyElements = useRackStore((s) => s.safetyElements);
+  const buildingFeatures = useRackStore((s) => s.buildingFeatures);
   const manualBomLines = useRackStore((s) => s.manualBomLines);
   const currentDesignName = useRackStore((s) => s.currentDesignName);
   const active = useActiveGroup();
@@ -40,6 +41,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
       facility,
       groups,
       safetyElements,
+      buildingFeatures,
       manualBomLines,
     };
     downloadText("rackcraft-project.json", JSON.stringify(payload, null, 2));

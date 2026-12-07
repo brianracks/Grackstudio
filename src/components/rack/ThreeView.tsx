@@ -3,11 +3,12 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Box, PackageOpen, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { featureMetrics } from "@/lib/rack/building-features";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
 import { guardRailPath } from "@/lib/rack/guard-rail";
 import { palletLoads } from "@/lib/rack/pallet-loads";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
-import type { ConfigGroup, SafetyElement } from "@/lib/rack/types";
+import type { BuildingFeature, ConfigGroup, SafetyElement } from "@/lib/rack/types";
 
 type BoxItem = {
   position: [number, number, number];
@@ -542,12 +543,146 @@ function PlanWalls({ origin }: { origin: { xFt: number; yFt: number } }) {
   );
 }
 
+function FeatureMesh({
+  feature,
+  origin,
+  columnHeightIn,
+}: {
+  feature: BuildingFeature;
+  origin: { xFt: number; yFt: number };
+  columnHeightIn: number;
+}) {
+  const metrics = featureMetrics(feature);
+  const dx = (feature.xFt - origin.xFt) * 12;
+  const dz = (feature.yFt - origin.yFt) * 12;
+  const rot = (-feature.rotation * Math.PI) / 180;
+  const width = metrics.widthFt * 12;
+  const doubled = feature.manDoor === "3-0-double" || feature.manDoor === "6-0-double";
+
+  if (feature.kind === "column") {
+    const side = metrics.widthFt * 12;
+    return (
+      <group position={[dx, 0, dz]}>
+        <mesh position={[0, columnHeightIn / 2, 0]}>
+          <boxGeometry args={[side, columnHeightIn, side]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.25} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, 1, 0]}>
+          <boxGeometry args={[side + 4, 2, side + 4]} />
+          <meshStandardMaterial color="#64748b" metalness={0.5} roughness={0.4} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (feature.kind === "dock_door") {
+    const height = 120;
+    const slatCount = 8;
+    const slatH = 10;
+    const step = (height - 18) / slatCount;
+    return (
+      <group position={[dx, 0, dz]} rotation={[0, rot, 0]}>
+        <mesh position={[-width / 2, height / 2, 0]}>
+          <boxGeometry args={[4, height, 6]} />
+          <meshStandardMaterial color="#334155" roughness={0.5} />
+        </mesh>
+        <mesh position={[width / 2, height / 2, 0]}>
+          <boxGeometry args={[4, height, 6]} />
+          <meshStandardMaterial color="#334155" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, height - 3, 0]}>
+          <boxGeometry args={[width + 4, 6, 6]} />
+          <meshStandardMaterial color="#334155" roughness={0.5} />
+        </mesh>
+        {Array.from({ length: slatCount }, (_, i) => (
+          <mesh key={i} position={[0, 6 + i * step + slatH / 2, 0]}>
+            <boxGeometry args={[Math.max(width - 8, 8), slatH, 3]} />
+            <meshStandardMaterial
+              color={i % 2 === 0 ? "#f8fafc" : "#cbd5e1"}
+              roughness={0.4}
+              metalness={0.05}
+            />
+          </mesh>
+        ))}
+      </group>
+    );
+  }
+
+  if (feature.kind === "man_door") {
+    const height = 84;
+    return (
+      <group position={[dx, 0, dz]} rotation={[0, rot, 0]}>
+        <mesh position={[-width / 2, height / 2, 0]}>
+          <boxGeometry args={[2.5, height + 4, 5]} />
+          <meshStandardMaterial color="#57534e" roughness={0.55} />
+        </mesh>
+        <mesh position={[width / 2, height / 2, 0]}>
+          <boxGeometry args={[2.5, height + 4, 5]} />
+          <meshStandardMaterial color="#57534e" roughness={0.55} />
+        </mesh>
+        <mesh position={[0, height, 0]}>
+          <boxGeometry args={[width, 3, 5]} />
+          <meshStandardMaterial color="#57534e" roughness={0.55} />
+        </mesh>
+        <mesh position={[doubled ? -width / 4 : 0, 40, 0]}>
+          <boxGeometry args={[doubled ? width / 2 - 2 : width - 3, 76, 3]} />
+          <meshStandardMaterial color="#f5f5f4" roughness={0.62} />
+        </mesh>
+        {doubled ? (
+          <mesh position={[width / 4, 40, 0]}>
+            <boxGeometry args={[width / 2 - 2, 76, 3]} />
+            <meshStandardMaterial color="#e7e5e4" roughness={0.62} />
+          </mesh>
+        ) : null}
+        <mesh position={[width * 0.28, 40, 2]}>
+          <boxGeometry args={[1.5, 7, 1.5]} />
+          <meshStandardMaterial color="#78716c" metalness={0.45} roughness={0.35} />
+        </mesh>
+      </group>
+    );
+  }
+
+  if (feature.kind === "elec_panel") {
+    return (
+      <group position={[dx, 60, dz]} rotation={[0, rot, 0]}>
+        <mesh position={[0, 0, 0]}>
+          <boxGeometry args={[width, 48, 6]} />
+          <meshStandardMaterial color="#d1d5db" metalness={0.12} roughness={0.55} />
+        </mesh>
+        <mesh position={[0, 0, 3.2]}>
+          <boxGeometry args={[Math.max(width * 0.72, 4), 28, 0.6]} />
+          <meshStandardMaterial color="#4b5563" metalness={0.2} roughness={0.45} />
+        </mesh>
+      </group>
+    );
+  }
+
+  return (
+    <group position={[dx, 0, dz]} rotation={[0, rot, 0]}>
+      <mesh position={[0, 72, 0]}>
+        <cylinderGeometry args={[4, 4, 144, 12]} />
+        <meshStandardMaterial color="#dc2626" roughness={0.38} metalness={0.2} />
+      </mesh>
+      <mesh position={[0, 78, 6]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[1.8, 1.8, 12, 10]} />
+        <meshStandardMaterial color="#b91c1c" metalness={0.3} roughness={0.4} />
+      </mesh>
+      <mesh position={[0, 78, 12]}>
+        <torusGeometry args={[9, 1.8, 8, 20]} />
+        <meshStandardMaterial color="#991b1b" metalness={0.35} roughness={0.4} />
+      </mesh>
+    </group>
+  );
+}
+
 function Scene() {
   const groups = useRackStore((s) => s.groups);
   const safety = useRackStore((s) => s.safetyElements);
+  const features = useRackStore((s) => s.buildingFeatures);
   const showPallets = useRackStore((s) => s.showPallets);
   const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
   const origin = { xFt: 0, yFt: 0, rotation: 0 };
+  const columnHeightIn = Math.max(288, ...groups.map((group) => group.uprightHeight || 0));
 
   return (
     <>
@@ -569,6 +704,14 @@ function Scene() {
       )}
       {safety.map((el) => (
         <SafetyMesh key={el.id} el={el} origin={origin} />
+      ))}
+      {features.map((feature) => (
+        <FeatureMesh
+          key={feature.id}
+          feature={feature}
+          origin={origin}
+          columnHeightIn={columnHeightIn}
+        />
       ))}
       <PlanWalls origin={origin} />
     </>

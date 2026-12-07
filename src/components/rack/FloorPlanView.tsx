@@ -86,6 +86,7 @@ export function FloorPlanView() {
   const facility = useRackStore((s) => s.facility);
   const selected = useRackStore((s) => s.selectedItems);
   const safety = useRackStore((s) => s.safetyElements);
+  const buildingFeatures = useRackStore((s) => s.buildingFeatures);
   const measurementsMode = useRackStore((s) => s.measurementsMode);
   const activeId = useRackStore((s) => s.activeGroupId);
   const setFacility = useRackStore((s) => s.setFacility);
@@ -123,6 +124,7 @@ export function FloorPlanView() {
       facility: state.facility,
       selected: state.selectedItems,
       safety: state.safetyElements,
+      features: state.buildingFeatures,
       measurementsMode: state.measurementsMode,
       zoom: zoomRef.current,
       panX: panRef.current.x,
@@ -349,7 +351,13 @@ export function FloorPlanView() {
       setSelectedWallId(null);
     }
 
-    const hit = hitTestFloorPlan(ft.xFt, ft.yFt, state.groups, state.safetyElements);
+    const hit = hitTestFloorPlan(
+      ft.xFt,
+      ft.yFt,
+      state.groups,
+      state.safetyElements,
+      state.buildingFeatures,
+    );
 
     if (hit) {
       if (e.ctrlKey || e.metaKey) {
@@ -364,9 +372,12 @@ export function FloorPlanView() {
         if (item.type === "rack") {
           const row = state.groups[item.groupIndex]?.rowLayouts[item.rowIndex];
           if (row) starts.push({ item, xFt: row.xFt, yFt: row.yFt });
-        } else {
+        } else if (item.type === "safety") {
           const el = state.safetyElements[item.safetyIndex];
           if (el) starts.push({ item, xFt: el.xFt, yFt: el.yFt });
+        } else {
+          const feature = state.buildingFeatures.find((entry) => entry.id === item.featureId);
+          if (feature) starts.push({ item, xFt: feature.xFt, yFt: feature.yFt });
         }
       }
       dragRef.current = {
@@ -470,7 +481,13 @@ export function FloorPlanView() {
       const far = Math.abs(m.x2 - m.x1) > 4 || Math.abs(m.y2 - m.y1) > 4;
       if (far) {
         const state = useRackStore.getState();
-        const hits = itemsInMarquee(m, view, state.groups, state.safetyElements);
+        const hits = itemsInMarquee(
+          m,
+          view,
+          state.groups,
+          state.safetyElements,
+          state.buildingFeatures,
+        );
         if (drag.additive) {
           const merged = [...state.selectedItems];
           hits.forEach((h) => {
@@ -570,9 +587,11 @@ export function FloorPlanView() {
     if (selected.length > 1) {
       const racks = selected.filter((i) => i.type === "rack").length;
       const bars = selected.filter((i) => i.type === "safety").length;
+      const feats = selected.filter((i) => i.type === "feature").length;
       const parts = [];
       if (racks) parts.push(`${racks} row${racks > 1 ? "s" : ""}`);
       if (bars) parts.push(`${bars} barrier${bars > 1 ? "s" : ""}`);
+      if (feats) parts.push(`${feats} feature${feats > 1 ? "s" : ""}`);
       return parts.join(" + ");
     }
     const item = selected[0];
@@ -581,6 +600,11 @@ export function FloorPlanView() {
       const row = g?.rowLayouts[item.rowIndex];
       if (!g || !row) return null;
       return `${g.id} · Row ${row.id} · ${row.rotation}°`;
+    }
+    if (item.type === "feature") {
+      const feature = buildingFeatures.find((entry) => entry.id === item.featureId);
+      if (!feature) return null;
+      return `${feature.label} · ${Math.round(feature.rotation)}°`;
     }
     const el = safety[item.safetyIndex];
     if (!el) return null;
@@ -756,13 +780,21 @@ export function FloorPlanView() {
           </div>
           <button
             type="button"
-            onClick={() => rotateSelected(45)}
+            onClick={() =>
+              rotateSelected(selected.every((item) => item.type === "feature") ? 90 : 45)
+            }
             disabled={selected.length === 0}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 font-semibold text-accent-foreground disabled:opacity-40"
           >
             <RotateCw className="size-3" />
-            <span className="hidden sm:inline">Rotate 45°</span>
-            <span className="sm:hidden">45°</span>
+            <span className="hidden sm:inline">
+              {selected.length > 0 && selected.every((item) => item.type === "feature")
+                ? "Rotate 90°"
+                : "Rotate 45°"}
+            </span>
+            <span className="sm:hidden">
+              {selected.length > 0 && selected.every((item) => item.type === "feature") ? "90°" : "45°"}
+            </span>
           </button>
           <button
             type="button"
@@ -835,10 +867,13 @@ export function FloorPlanView() {
             ) : null}
             <button
               type="button"
-              onClick={() => rotateSelected(45)}
+              onClick={() =>
+                rotateSelected(selected.every((item) => item.type === "feature") ? 90 : 45)
+              }
               className="inline-flex h-11 items-center gap-1 rounded-md border border-border bg-surface px-3 font-semibold"
             >
-              <RotateCw className="size-4" /> 45°
+              <RotateCw className="size-4" />
+              {selected.every((item) => item.type === "feature") ? "90°" : "45°"}
             </button>
             <button
               type="button"

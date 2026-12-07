@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { evenBeamHeight } from "./beam-height";
+import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
@@ -9,10 +10,13 @@ import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
+  BuildingFeature,
+  BuildingFeatureKind,
   ConfigGroup,
   DigitizedSpecs,
   Facility,
   FloorPlanItem,
+  ManDoorSize,
   Manufacturer,
   MeasurementsMode,
   PartKey,
@@ -36,6 +40,7 @@ interface RackState {
   autoRotate: boolean;
   selectedItems: FloorPlanItem[];
   safetyElements: SafetyElement[];
+  buildingFeatures: BuildingFeature[];
   manualBomLines: ManualBomLine[];
   measurementsMode: MeasurementsMode;
   currentDesignName: string | null;
@@ -66,6 +71,12 @@ interface RackActions {
   deleteSelectedItems: () => void;
   addSafetyBarrier: (type: SafetyType) => void;
   patchSafetyElement: (index: number, patch: Partial<SafetyElement>) => void;
+  addBuildingFeature: (draft: {
+    kind: BuildingFeatureKind;
+    label?: string;
+    size?: number;
+    manDoor?: ManDoorSize;
+  }) => void;
   cycleMeasurementsMode: () => void;
   addBeamLevel: () => void;
   removeBeamLevel: (idx: number) => void;
@@ -92,6 +103,7 @@ interface RackActions {
     groups: ConfigGroup[];
     facility: Facility;
     safetyElements: SafetyElement[];
+    buildingFeatures: BuildingFeature[];
     manualBomLines: ManualBomLine[];
     activeGroupId: string;
     showPallets: boolean;
@@ -102,6 +114,7 @@ interface RackActions {
     groups: ConfigGroup[];
     facility: Facility;
     safetyElements: SafetyElement[];
+    buildingFeatures?: BuildingFeature[];
     manualBomLines?: ManualBomLine[];
     activeGroupId: string;
     showPallets?: boolean;
@@ -132,14 +145,19 @@ function clamp(n: number, min: number, max: number) {
 function getItemPos(
   groups: ConfigGroup[],
   safety: SafetyElement[],
+  features: BuildingFeature[],
   item: FloorPlanItem,
 ): { xFt: number; yFt: number } | null {
   if (item.type === "rack") {
     const row = groups[item.groupIndex]?.rowLayouts[item.rowIndex];
     return row ? { xFt: row.xFt, yFt: row.yFt } : null;
   }
-  const el = safety[item.safetyIndex];
-  return el ? { xFt: el.xFt, yFt: el.yFt } : null;
+  if (item.type === "safety") {
+    const el = safety[item.safetyIndex];
+    return el ? { xFt: el.xFt, yFt: el.yFt } : null;
+  }
+  const feature = features.find((entry) => entry.id === item.featureId);
+  return feature ? { xFt: feature.xFt, yFt: feature.yFt } : null;
 }
 
 export const useRackStore = create<RackStore>()(
@@ -155,6 +173,7 @@ export const useRackStore = create<RackStore>()(
       autoRotate: false,
       selectedItems: [],
       safetyElements: [],
+      buildingFeatures: [],
       manualBomLines: [],
       measurementsMode: "selected",
       currentDesignName: null,
@@ -290,7 +309,7 @@ export const useRackStore = create<RackStore>()(
         const widthFt = maxX - minX;
         const lengthFt = maxY - minY;
         if (widthFt < 10 || lengthFt < 10) return;
-        const { groups, safetyElements, facility } = get();
+        const { groups, safetyElements, buildingFeatures, facility } = get();
         const shift = (xFt: number, yFt: number) => ({ xFt: xFt - minX, yFt: yFt - minY });
         set({
           facility: sanitizeFacility({
@@ -313,6 +332,10 @@ export const useRackStore = create<RackStore>()(
           safetyElements: safetyElements.map((el) => ({
             ...el,
             ...shift(el.xFt, el.yFt),
+          })),
+          buildingFeatures: buildingFeatures.map((feature) => ({
+            ...feature,
+            ...shift(feature.xFt, feature.yFt),
           })),
         });
       },
@@ -365,7 +388,10 @@ export const useRackStore = create<RackStore>()(
               s.rowIndex === item.rowIndex) ||
             (s.type === "safety" &&
               item.type === "safety" &&
-              s.safetyIndex === item.safetyIndex),
+              s.safetyIndex === item.safetyIndex) ||
+            (s.type === "feature" &&
+              item.type === "feature" &&
+              s.featureId === item.featureId),
         );
         set({
           selectedItems: exists
@@ -378,7 +404,10 @@ export const useRackStore = create<RackStore>()(
                       s.rowIndex === item.rowIndex) ||
                     (s.type === "safety" &&
                       item.type === "safety" &&
-                      s.safetyIndex === item.safetyIndex)
+                      s.safetyIndex === item.safetyIndex) ||
+                    (s.type === "feature" &&
+                      item.type === "feature" &&
+                      s.featureId === item.featureId)
                   ),
               )
             : [...selectedItems, item],
@@ -388,11 +417,12 @@ export const useRackStore = create<RackStore>()(
       clearSelection: () => set({ selectedItems: [] }),
 
       setItemPositions: (updates) => {
-        const { groups, safetyElements, facility } = get();
+        const { groups, safetyElements, buildingFeatures, facility } = get();
         const maxX = facility.widthFt + 40;
         const maxY = facility.lengthFt + 40;
         let nextGroups = groups;
         let nextSafety = safetyElements;
+        let nextFeatures = buildingFeatures;
         for (const { item, xFt, yFt } of updates) {
           const nx = clamp(xFt, -40, maxX);
           const ny = clamp(yFt, -40, maxY);
@@ -406,23 +436,29 @@ export const useRackStore = create<RackStore>()(
                 ),
               };
             });
-          } else {
+          } else if (item.type === "safety") {
             nextSafety = nextSafety.map((el, i) =>
               i === item.safetyIndex ? { ...el, xFt: nx, yFt: ny } : el,
             );
+          } else {
+            nextFeatures = nextFeatures.map((feature) => {
+              if (feature.id !== item.featureId) return feature;
+              const moved = { ...feature, xFt: nx, yFt: ny };
+              return { ...moved, ...snapFeatureToWall(moved, facility, 2) };
+            });
           }
         }
-        set({ groups: nextGroups, safetyElements: nextSafety });
+        set({ groups: nextGroups, safetyElements: nextSafety, buildingFeatures: nextFeatures });
       },
 
       nudgeSelected: (dxFt, dyFt) => {
-        const { selectedItems, groups, safetyElements, facility } = get();
+        const { selectedItems, groups, safetyElements, buildingFeatures, facility } = get();
         if (selectedItems.length === 0) return;
         const maxX = facility.widthFt + 40;
         const maxY = facility.lengthFt + 40;
         const updates = selectedItems
           .map((item) => {
-            const pos = getItemPos(groups, safetyElements, item);
+            const pos = getItemPos(groups, safetyElements, buildingFeatures, item);
             if (!pos) return null;
             return {
               item,
@@ -435,10 +471,11 @@ export const useRackStore = create<RackStore>()(
       },
 
       rotateSelected: (angleDeg = 45) => {
-        const { selectedItems, groups, safetyElements } = get();
+        const { selectedItems, groups, safetyElements, buildingFeatures } = get();
         if (selectedItems.length === 0) return;
         let nextGroups = groups;
         let nextSafety = safetyElements;
+        let nextFeatures = buildingFeatures;
         for (const item of selectedItems) {
           if (item.type === "rack") {
             nextGroups = nextGroups.map((g, gi) => {
@@ -452,19 +489,29 @@ export const useRackStore = create<RackStore>()(
                 ),
               };
             });
-          } else {
+          } else if (item.type === "safety") {
             nextSafety = nextSafety.map((el, i) =>
               i === item.safetyIndex
                 ? { ...el, rotation: (el.rotation + angleDeg + 360) % 360 }
                 : el,
             );
+          } else {
+            nextFeatures = nextFeatures.map((feature) =>
+              feature.id === item.featureId
+                ? { ...feature, rotation: (feature.rotation + 90) % 360 }
+                : feature,
+            );
           }
         }
-        set({ groups: nextGroups, safetyElements: nextSafety });
+        set({
+          groups: nextGroups,
+          safetyElements: nextSafety,
+          buildingFeatures: nextFeatures,
+        });
       },
 
       deleteSelectedItems: () => {
-        const { selectedItems, groups, safetyElements, facility } = get();
+        const { selectedItems, groups, safetyElements, buildingFeatures, facility } = get();
         if (selectedItems.length === 0) return;
 
         const safetyIdx = selectedItems
@@ -473,6 +520,12 @@ export const useRackStore = create<RackStore>()(
           .sort((a, b) => b - a);
         const nextSafety = [...safetyElements];
         for (const idx of safetyIdx) nextSafety.splice(idx, 1);
+        const removeFeatures = new Set(
+          selectedItems
+            .filter((i): i is Extract<FloorPlanItem, { type: "feature" }> => i.type === "feature")
+            .map((i) => i.featureId),
+        );
+        const nextFeatures = buildingFeatures.filter((feature) => !removeFeatures.has(feature.id));
 
         const rackByGroup = new Map<number, number[]>();
         selectedItems
@@ -497,6 +550,7 @@ export const useRackStore = create<RackStore>()(
         set({
           groups: layout(nextGroups, facility.aisleWidthFt),
           safetyElements: nextSafety,
+          buildingFeatures: nextFeatures,
           selectedItems: [],
         });
       },
@@ -521,6 +575,23 @@ export const useRackStore = create<RackStore>()(
         set({
           safetyElements: list,
           selectedItems: [{ type: "safety", safetyIndex: list.length - 1 }],
+        });
+      },
+
+      addBuildingFeature: (draft) => {
+        const { buildingFeatures, facility } = get();
+        const next = buildFeature({
+          kind: draft.kind,
+          facility,
+          existing: buildingFeatures,
+          label: draft.label,
+          size: draft.size,
+          manDoor: draft.manDoor,
+        });
+        const list = [...buildingFeatures, next];
+        set({
+          buildingFeatures: list,
+          selectedItems: [{ type: "feature", featureId: next.id }],
         });
       },
 
@@ -678,6 +749,7 @@ export const useRackStore = create<RackStore>()(
           groups?: ConfigGroup[];
           facility?: Facility;
           safetyElements?: SafetyElement[];
+          buildingFeatures?: unknown;
           manualBomLines?: unknown;
         };
         if (!Array.isArray(data.groups) || data.groups.length === 0) {
@@ -689,6 +761,7 @@ export const useRackStore = create<RackStore>()(
           groups,
           facility,
           safetyElements: Array.isArray(data.safetyElements) ? data.safetyElements : [],
+          buildingFeatures: sanitizeBuildingFeatures(data.buildingFeatures),
           manualBomLines: sanitizeManualBomLines(data.manualBomLines),
           activeGroupId: groups[0].id,
           selectedItems: [],
@@ -702,6 +775,7 @@ export const useRackStore = create<RackStore>()(
           activeGroupId: "A1",
           facility: { ...DEFAULT_FACILITY },
           safetyElements: [],
+          buildingFeatures: [],
           manualBomLines: [],
           selectedItems: [],
           currentDesignName: null,
@@ -757,6 +831,7 @@ export const useRackStore = create<RackStore>()(
           groups: structuredClone(s.groups),
           facility: { ...s.facility },
           safetyElements: structuredClone(s.safetyElements),
+          buildingFeatures: structuredClone(s.buildingFeatures),
           manualBomLines: structuredClone(s.manualBomLines),
           activeGroupId: s.activeGroupId,
           showPallets: s.showPallets,
@@ -771,6 +846,7 @@ export const useRackStore = create<RackStore>()(
           groups: layout(state.groups, facility.aisleWidthFt),
           facility,
           safetyElements: state.safetyElements ?? [],
+          buildingFeatures: sanitizeBuildingFeatures(state.buildingFeatures),
           manualBomLines: sanitizeManualBomLines(state.manualBomLines),
           activeGroupId: state.activeGroupId || state.groups[0]?.id || "G1",
           showPallets: state.showPallets ?? get().showPallets,
@@ -803,6 +879,7 @@ export const useRackStore = create<RackStore>()(
           facility,
           groups,
           safetyElements: Array.isArray(p.safetyElements) ? p.safetyElements : [],
+          buildingFeatures: sanitizeBuildingFeatures(p.buildingFeatures),
           manualBomLines: sanitizeManualBomLines(p.manualBomLines),
           selectedItems: [],
           measurementsMode: p.measurementsMode ?? "selected",
@@ -813,6 +890,7 @@ export const useRackStore = create<RackStore>()(
         activeGroupId: s.activeGroupId,
         facility: s.facility,
         safetyElements: s.safetyElements,
+        buildingFeatures: s.buildingFeatures,
         manualBomLines: s.manualBomLines,
         showPallets: s.showPallets,
         showDimensions: s.showDimensions,
