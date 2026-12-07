@@ -3,12 +3,22 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Box, PackageOpen, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { featureMetrics } from "@/lib/rack/building-features";
+import {
+  WALL_HEIGHT_IN,
+  exteriorWallSegments,
+  featureMetrics,
+  featureWallMount,
+  interiorWallSegments,
+  openingsOnSegment,
+  studioCamera,
+  wallCutPieces,
+  type WallSegment,
+} from "@/lib/rack/building-features";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
 import { guardRailPath } from "@/lib/rack/guard-rail";
 import { palletLoads } from "@/lib/rack/pallet-loads";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
-import type { BuildingFeature, ConfigGroup, SafetyElement } from "@/lib/rack/types";
+import type { BuildingFeature, ConfigGroup, Facility, SafetyElement } from "@/lib/rack/types";
 
 type BoxItem = {
   position: [number, number, number];
@@ -468,44 +478,61 @@ function SafetyMesh({ el, origin }: { el: SafetyElement; origin: { xFt: number; 
 }
 
 function WallRun({
-  points,
-  closed,
+  segments,
   origin,
   color,
-  thickness,
-  height,
+  facility,
+  features,
 }: {
-  points: { xFt: number; yFt: number }[];
-  closed: boolean;
+  segments: WallSegment[];
   origin: { xFt: number; yFt: number };
   color: string;
-  thickness: number;
-  height: number;
+  facility: Facility;
+  features: BuildingFeature[];
 }) {
-  const segments: Array<{ position: [number, number, number]; rotation: number; length: number }> = [];
-  const count = closed ? points.length : points.length - 1;
-  for (let i = 0; i < count; i++) {
-    const a = points[i];
-    const b = points[(i + 1) % points.length];
-    const dx = (b.xFt - a.xFt) * 12;
-    const dz = (b.yFt - a.yFt) * 12;
+  const meshes: Array<{
+    key: string;
+    position: [number, number, number];
+    rotation: number;
+    length: number;
+    height: number;
+    thickness: number;
+  }> = [];
+  for (const segment of segments) {
+    const dx = (segment.b.xFt - segment.a.xFt) * 12;
+    const dz = (segment.b.yFt - segment.a.yFt) * 12;
     const length = Math.hypot(dx, dz);
     if (length < 1) continue;
-    segments.push({
-      position: [
-        ((a.xFt + b.xFt) / 2 - origin.xFt) * 12,
-        height / 2,
-        ((a.yFt + b.yFt) / 2 - origin.yFt) * 12,
-      ],
-      rotation: Math.atan2(-dz, dx),
+    const rotation = Math.atan2(-dz, dx);
+    const dirX = dx / length;
+    const dirZ = dz / length;
+    const startX = (segment.a.xFt - origin.xFt) * 12;
+    const startZ = (segment.a.yFt - origin.yFt) * 12;
+    const pieces = wallCutPieces(
       length,
-    });
+      WALL_HEIGHT_IN,
+      openingsOnSegment(segment.id, features, facility),
+    );
+    for (const [index, piece] of pieces.entries()) {
+      meshes.push({
+        key: `${segment.id}-${index}`,
+        position: [
+          startX + dirX * piece.alongIn,
+          piece.yIn,
+          startZ + dirZ * piece.alongIn,
+        ],
+        rotation,
+        length: piece.lengthIn,
+        height: piece.heightIn,
+        thickness: segment.thicknessIn,
+      });
+    }
   }
   return (
     <>
-      {segments.map((segment, index) => (
-        <mesh key={index} position={segment.position} rotation={[0, segment.rotation, 0]}>
-          <boxGeometry args={[segment.length, height, thickness]} />
+      {meshes.map((mesh) => (
+        <mesh key={mesh.key} position={mesh.position} rotation={[0, mesh.rotation, 0]}>
+          <boxGeometry args={[mesh.length, mesh.height, mesh.thickness]} />
           <meshStandardMaterial color={color} roughness={0.55} />
         </mesh>
       ))}
@@ -515,30 +542,30 @@ function WallRun({
 
 function PlanWalls({ origin }: { origin: { xFt: number; yFt: number } }) {
   const facility = useRackStore((s) => s.facility);
+  const features = useRackStore((s) => s.buildingFeatures);
   const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
   const interior = facility.interiorWalls ?? [];
   if (!outline && interior.length === 0) return null;
-  const exterior =
-    outline ?? [
-      { xFt: 0, yFt: 0 },
-      { xFt: facility.widthFt, yFt: 0 },
-      { xFt: facility.widthFt, yFt: facility.lengthFt },
-      { xFt: 0, yFt: facility.lengthFt },
-    ];
+  const exterior = exteriorWallSegments(facility);
+  const inside = interiorWallSegments(facility);
   return (
     <>
-      <WallRun points={exterior} closed origin={origin} color="#c8ced6" thickness={6} height={96} />
-      {interior.map((wall) => (
+      <WallRun
+        segments={exterior}
+        origin={origin}
+        color="#c8ced6"
+        facility={facility}
+        features={features}
+      />
+      {inside.length > 0 ? (
         <WallRun
-          key={wall.id}
-          points={wall.points}
-          closed={false}
+          segments={inside}
           origin={origin}
           color="#c8ced6"
-          thickness={4}
-          height={96}
+          facility={facility}
+          features={features}
         />
-      ))}
+      ) : null}
     </>
   );
 }
@@ -553,11 +580,16 @@ function FeatureMesh({
   columnHeightIn: number;
 }) {
   const metrics = featureMetrics(feature);
-  const dx = (feature.xFt - origin.xFt) * 12;
-  const dz = (feature.yFt - origin.yFt) * 12;
+  const facility = useRackStore((s) => s.facility);
+  const mount = featureWallMount(feature, facility);
+  const xFt = mount ? mount.xFt : feature.xFt;
+  const yFt = mount ? mount.yFt : feature.yFt;
+  const dx = (xFt - origin.xFt) * 12;
+  const dz = (yFt - origin.yFt) * 12;
   const rot = (-feature.rotation * Math.PI) / 180;
   const width = metrics.widthFt * 12;
   const doubled = feature.manDoor === "3-0-double" || feature.manDoor === "6-0-double";
+  const span = mount?.depthIn ?? 6;
 
   if (feature.kind === "column") {
     const side = metrics.widthFt * 12;
@@ -583,15 +615,15 @@ function FeatureMesh({
     return (
       <group position={[dx, 0, dz]} rotation={[0, rot, 0]}>
         <mesh position={[-width / 2, height / 2, 0]}>
-          <boxGeometry args={[4, height, 6]} />
+          <boxGeometry args={[4, height, span]} />
           <meshStandardMaterial color="#334155" roughness={0.5} />
         </mesh>
         <mesh position={[width / 2, height / 2, 0]}>
-          <boxGeometry args={[4, height, 6]} />
+          <boxGeometry args={[4, height, span]} />
           <meshStandardMaterial color="#334155" roughness={0.5} />
         </mesh>
         <mesh position={[0, height - 3, 0]}>
-          <boxGeometry args={[width + 4, 6, 6]} />
+          <boxGeometry args={[width + 4, 6, span]} />
           <meshStandardMaterial color="#334155" roughness={0.5} />
         </mesh>
         {Array.from({ length: slatCount }, (_, i) => (
@@ -613,15 +645,15 @@ function FeatureMesh({
     return (
       <group position={[dx, 0, dz]} rotation={[0, rot, 0]}>
         <mesh position={[-width / 2, height / 2, 0]}>
-          <boxGeometry args={[2.5, height + 4, 5]} />
+          <boxGeometry args={[2.5, height + 4, span]} />
           <meshStandardMaterial color="#57534e" roughness={0.55} />
         </mesh>
         <mesh position={[width / 2, height / 2, 0]}>
-          <boxGeometry args={[2.5, height + 4, 5]} />
+          <boxGeometry args={[2.5, height + 4, span]} />
           <meshStandardMaterial color="#57534e" roughness={0.55} />
         </mesh>
         <mesh position={[0, height, 0]}>
-          <boxGeometry args={[width, 3, 5]} />
+          <boxGeometry args={[width, 3, span]} />
           <meshStandardMaterial color="#57534e" roughness={0.55} />
         </mesh>
         <mesh position={[doubled ? -width / 4 : 0, 40, 0]}>
@@ -634,25 +666,30 @@ function FeatureMesh({
             <meshStandardMaterial color="#e7e5e4" roughness={0.62} />
           </mesh>
         ) : null}
-        <mesh position={[width * 0.28, 40, 2]}>
-          <boxGeometry args={[1.5, 7, 1.5]} />
-          <meshStandardMaterial color="#78716c" metalness={0.45} roughness={0.35} />
-        </mesh>
+        {(mount ? [span / 2 + 0.7, -(span / 2 + 0.7)] : [2]).map((handleZ) => (
+          <mesh key={handleZ} position={[width * 0.28, 40, handleZ]}>
+            <boxGeometry args={[1.5, 7, 1.5]} />
+            <meshStandardMaterial color="#78716c" metalness={0.45} roughness={0.35} />
+          </mesh>
+        ))}
       </group>
     );
   }
 
   if (feature.kind === "elec_panel") {
+    const faceZ = span / 2 - 0.3;
     return (
       <group position={[dx, 60, dz]} rotation={[0, rot, 0]}>
         <mesh position={[0, 0, 0]}>
-          <boxGeometry args={[width, 48, 6]} />
+          <boxGeometry args={[width, 48, span]} />
           <meshStandardMaterial color="#d1d5db" metalness={0.12} roughness={0.55} />
         </mesh>
-        <mesh position={[0, 0, 3.2]}>
-          <boxGeometry args={[Math.max(width * 0.72, 4), 28, 0.6]} />
-          <meshStandardMaterial color="#4b5563" metalness={0.2} roughness={0.45} />
-        </mesh>
+        {(mount ? [faceZ, -faceZ] : [3.2]).map((z) => (
+          <mesh key={z} position={[0, 0, z]}>
+            <boxGeometry args={[Math.max(width * 0.72, 4), 28, 0.6]} />
+            <meshStandardMaterial color="#4b5563" metalness={0.2} roughness={0.45} />
+          </mesh>
+        ))}
       </group>
     );
   }
@@ -719,23 +756,29 @@ function Scene() {
 }
 
 function CameraRig({ resetKey }: { resetKey: number }) {
-  const group = useActiveGroup();
-  const { camera, controls, invalidate } = useThree();
+  const facility = useRackStore((s) => s.facility);
+  const { camera, controls, invalidate, size } = useThree();
 
   useLayoutEffect(() => {
-    const uprightH = group.uprightHeight;
-    const { lengthFt, depthFt } = rowFootprint(group);
-    const len = lengthFt * 12;
-    const dep = depthFt * 12;
-    camera.position.set(-len * 0.08 - 150, uprightH * 0.48, dep * 0.55 + 80);
-    camera.lookAt(len * 0.1, uprightH * 0.36, dep * 0.22);
+    const aspect = size.height > 0 ? size.width / size.height : 1.6;
+    const view = studioCamera(facility, aspect, 40);
+    camera.position.set(view.position[0], view.position[1], view.position[2]);
+    camera.lookAt(view.target[0], view.target[1], view.target[2]);
+    const perspective = camera as THREE.PerspectiveCamera;
+    const reach = Math.hypot(
+      view.position[0] - view.target[0],
+      view.position[1] - view.target[1],
+      view.position[2] - view.target[2],
+    );
+    perspective.far = Math.max(20000, reach * 6);
+    perspective.updateProjectionMatrix();
     const ctrl = controls as unknown as { target?: THREE.Vector3; update?: () => void } | null;
     if (ctrl?.target) {
-      ctrl.target.set(len * 0.1, uprightH * 0.36, dep * 0.22);
+      ctrl.target.set(view.target[0], view.target[1], view.target[2]);
       ctrl.update?.();
     }
     invalidate();
-  }, [camera, controls, group, invalidate, resetKey]);
+  }, [camera, controls, facility, invalidate, resetKey, size.width, size.height]);
 
   return null;
 }
@@ -806,7 +849,7 @@ export function ThreeView() {
           autoRotate={autoRotate}
           autoRotateSpeed={0.6}
           minDistance={60}
-          maxDistance={2200}
+          maxDistance={40000}
         />
         <PauseWhenHidden />
         <CameraRig resetKey={resetKey} />
@@ -836,7 +879,7 @@ export function ThreeView() {
             className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-surface px-2 hover:bg-surface-elevated"
           >
             <RotateCcw className="size-3" />
-            Row 1
+            Reset view
           </button>
         </div>
         <p className="mt-2 text-muted">

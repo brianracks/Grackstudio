@@ -483,3 +483,230 @@ export function buildFeature(args: {
   };
   return { ...draft, ...snapFeatureToWall(draft, args.facility, WALL_SNAP_FT) };
 }
+
+/** Exterior walls are 6 in thick and 8 ft tall. Interior walls are slightly thinner. */
+export const EXTERIOR_WALL_IN = 6;
+export const INTERIOR_WALL_IN = 4;
+export const WALL_HEIGHT_IN = 96;
+
+/** A door or panel within this distance of a wall is treated as mounted in it. */
+const WALL_MOUNT_FT = 2;
+
+export interface WallSegment {
+  id: string;
+  a: PlanPoint;
+  b: PlanPoint;
+  thicknessIn: number;
+}
+
+export interface WallMount {
+  /** Point on the wall centerline. */
+  xFt: number;
+  yFt: number;
+  /** Distance from the segment start, in feet. */
+  alongFt: number;
+  thicknessIn: number;
+  /** Assembly depth that stands proud of both wall faces. */
+  depthIn: number;
+  segmentId: string;
+}
+
+export interface WallOpening {
+  alongIn: number;
+  widthIn: number;
+  heightIn: number;
+}
+
+export interface WallPiece {
+  alongIn: number;
+  lengthIn: number;
+  yIn: number;
+  heightIn: number;
+}
+
+export function exteriorWallSegments(
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline">,
+): WallSegment[] {
+  const loop = buildingLoop(facility);
+  return loop.map((a, index) => ({
+    id: `ext-${index}`,
+    a,
+    b: loop[(index + 1) % loop.length],
+    thicknessIn: EXTERIOR_WALL_IN,
+  }));
+}
+
+export function interiorWallSegments(
+  facility: Pick<Facility, "interiorWalls">,
+): WallSegment[] {
+  const segments: WallSegment[] = [];
+  for (const wall of facility.interiorWalls ?? []) {
+    for (let i = 0; i < wall.points.length - 1; i++) {
+      segments.push({
+        id: `${wall.id}-${i}`,
+        a: wall.points[i],
+        b: wall.points[i + 1],
+        thicknessIn: INTERIOR_WALL_IN,
+      });
+    }
+  }
+  return segments;
+}
+
+function segmentLength(segment: WallSegment): number {
+  return Math.hypot(segment.b.xFt - segment.a.xFt, segment.b.yFt - segment.a.yFt);
+}
+
+/** Place a wall-mounted feature on the wall centerline so it can show on both faces. */
+export function featureWallMount(
+  feature: Pick<BuildingFeature, "kind" | "xFt" | "yFt">,
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "interiorWalls">,
+): WallMount | null {
+  if (feature.kind !== "dock_door" && feature.kind !== "man_door" && feature.kind !== "elec_panel") {
+    return null;
+  }
+  let best: { segment: WallSegment; xFt: number; yFt: number; dist: number; alongFt: number } | null =
+    null;
+  for (const segment of [...exteriorWallSegments(facility), ...interiorWallSegments(facility)]) {
+    const length = segmentLength(segment);
+    if (length < 0.05) continue;
+    const hit = closestOnSegment(feature, segment.a, segment.b);
+    const alongFt =
+      ((hit.xFt - segment.a.xFt) * (segment.b.xFt - segment.a.xFt) +
+        (hit.yFt - segment.a.yFt) * (segment.b.yFt - segment.a.yFt)) /
+      length;
+    if (!best || hit.dist < best.dist) {
+      best = { segment, xFt: hit.xFt, yFt: hit.yFt, dist: hit.dist, alongFt };
+    }
+  }
+  if (!best || best.dist > WALL_MOUNT_FT) return null;
+  return {
+    xFt: best.xFt,
+    yFt: best.yFt,
+    alongFt: best.alongFt,
+    thicknessIn: best.segment.thicknessIn,
+    depthIn: best.segment.thicknessIn + 2,
+    segmentId: best.segment.id,
+  };
+}
+
+export function doorHeightIn(kind: BuildingFeatureKind): number {
+  return kind === "dock_door" ? 120 : 84;
+}
+
+export function openingsOnSegment(
+  segmentId: string,
+  features: BuildingFeature[],
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "interiorWalls">,
+): WallOpening[] {
+  const openings: WallOpening[] = [];
+  for (const feature of features) {
+    if (feature.kind !== "dock_door" && feature.kind !== "man_door") continue;
+    const mount = featureWallMount(feature, facility);
+    if (!mount || mount.segmentId !== segmentId) continue;
+    const metrics = featureMetrics(feature);
+    openings.push({
+      alongIn: mount.alongFt * 12,
+      widthIn: metrics.widthFt * 12,
+      heightIn: doorHeightIn(feature.kind),
+    });
+  }
+  return openings;
+}
+
+/** Split a wall run so a door opening is a real gap, with a lintel when the door is shorter. */
+export function wallCutPieces(
+  lengthIn: number,
+  wallHeightIn: number,
+  openings: WallOpening[],
+): WallPiece[] {
+  const merged: Array<{ start: number; end: number; height: number }> = [];
+  const sorted = openings
+    .map((opening) => ({
+      start: opening.alongIn - opening.widthIn / 2,
+      end: opening.alongIn + opening.widthIn / 2,
+      height: opening.heightIn,
+    }))
+    .filter((opening) => opening.end > 0.5 && opening.start < lengthIn - 0.5)
+    .sort((a, b) => a.start - b.start);
+  for (const opening of sorted) {
+    const start = Math.max(0, opening.start);
+    const end = Math.min(lengthIn, opening.end);
+    const last = merged[merged.length - 1];
+    if (last && start <= last.end + 0.5) {
+      last.end = Math.max(last.end, end);
+      last.height = Math.max(last.height, opening.height);
+    } else {
+      merged.push({ start, end, height: opening.height });
+    }
+  }
+  const pieces: WallPiece[] = [];
+  const push = (start: number, end: number, bottom: number, top: number) => {
+    const length = end - start;
+    const height = top - bottom;
+    if (length < 0.5 || height < 0.5) return;
+    pieces.push({
+      alongIn: (start + end) / 2,
+      lengthIn: length,
+      yIn: (bottom + top) / 2,
+      heightIn: height,
+    });
+  };
+  let cursor = 0;
+  for (const opening of merged) {
+    push(cursor, opening.start, 0, wallHeightIn);
+    push(opening.start, opening.end, Math.min(wallHeightIn, opening.height), wallHeightIn);
+    cursor = Math.max(cursor, opening.end);
+  }
+  push(cursor, lengthIn, 0, wallHeightIn);
+  return pieces;
+}
+
+/**
+ * Default 3D view: stand south of the building looking north, so plan-up is
+ * away from the camera, plan-left is screen-left, at about 30° above the floor.
+ */
+export function studioCamera(
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline">,
+  aspect: number,
+  fovDeg = 40,
+): { position: [number, number, number]; target: [number, number, number] } {
+  const loop = buildingLoop(facility);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of loop) {
+    minX = Math.min(minX, point.xFt);
+    maxX = Math.max(maxX, point.xFt);
+    minY = Math.min(minY, point.yFt);
+    maxY = Math.max(maxY, point.yFt);
+  }
+  const cx = ((minX + maxX) / 2) * 12;
+  const cz = ((minY + maxY) / 2) * 12;
+  const widthIn = Math.max(48, (maxX - minX) * 12);
+  const depthIn = Math.max(48, (maxY - minY) * 12);
+  const safeAspect = Math.max(0.35, Number.isFinite(aspect) && aspect > 0 ? aspect : 1.6);
+  const vFov = (fovDeg * Math.PI) / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * safeAspect);
+  const elevation = (30 * Math.PI) / 180;
+  const halfW = widthIn / 2;
+  const halfD = depthIn / 2;
+  const targetY = 36;
+  // The near (south) corners are closer than the building center, so fit those,
+  // then step back until the north edge stays under the top of the frame.
+  let horizontal = halfD + (halfW / Math.tan(hFov / 2)) * 1.28;
+  const maxDown = elevation + vFov / 2;
+  const minDown = elevation - vFov / 2;
+  for (let i = 0; i < 6; i++) {
+    const eyeY = targetY + horizontal * Math.tan(elevation);
+    const south = Math.atan(eyeY / Math.max(1, horizontal - halfD));
+    const north = Math.atan(eyeY / (horizontal + halfD));
+    if (south < maxDown && north > minDown) break;
+    horizontal *= 1.12;
+  }
+  return {
+    position: [cx, targetY + horizontal * Math.tan(elevation), cz + horizontal],
+    target: [cx, targetY, cz],
+  };
+}
