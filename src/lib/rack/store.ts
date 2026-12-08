@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
+import { pushPast, redoStep, undoStep } from "./design-history";
 import { freshWorkingDesign } from "./fresh-design";
 import { evenBeamHeight } from "./beam-height";
 import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
@@ -48,6 +49,10 @@ interface RackState {
   selectedBeamLevelIdx: number | null;
   /** Bumps when New Layout runs so the 3D camera returns to the start view. */
   viewReset: number;
+  undoStack: DesignDoc[];
+  redoStack: DesignDoc[];
+  /** Design snapshot taken at the start of a drag. Null when no drag is open. */
+  dragOrigin: DesignDoc | null;
 }
 
 interface RackActions {
@@ -113,18 +118,59 @@ interface RackActions {
     showDimensions: boolean;
     showLabels: boolean;
   };
-  applySnapshot: (state: {
-    groups: ConfigGroup[];
-    facility: Facility;
-    safetyElements: SafetyElement[];
-    buildingFeatures?: BuildingFeature[];
-    manualBomLines?: ManualBomLine[];
-    activeGroupId: string;
-    showPallets?: boolean;
-    showDimensions?: boolean;
-    showLabels?: boolean;
-  }) => void;
+  applySnapshot: (
+    state: {
+      groups: ConfigGroup[];
+      facility: Facility;
+      safetyElements: SafetyElement[];
+      buildingFeatures?: BuildingFeature[];
+      manualBomLines?: ManualBomLine[];
+      activeGroupId: string;
+      showPallets?: boolean;
+      showDimensions?: boolean;
+      showLabels?: boolean;
+    },
+    name?: string | null,
+  ) => void;
   setCurrentDesignName: (name: string | null) => void;
+  undo: () => void;
+  redo: () => void;
+  beginDragHistory: () => void;
+  endDragHistory: () => void;
+}
+
+interface DesignDoc {
+  groups: ConfigGroup[];
+  facility: Facility;
+  safetyElements: SafetyElement[];
+  buildingFeatures: BuildingFeature[];
+  manualBomLines: ManualBomLine[];
+  showPallets: boolean;
+  showDimensions: boolean;
+  showLabels: boolean;
+  measurementsMode: MeasurementsMode;
+  activeGroupId: string;
+  currentDesignName: string | null;
+}
+
+function designDoc(state: RackState): DesignDoc {
+  return {
+    groups: structuredClone(state.groups),
+    facility: structuredClone(state.facility),
+    safetyElements: structuredClone(state.safetyElements),
+    buildingFeatures: structuredClone(state.buildingFeatures),
+    manualBomLines: structuredClone(state.manualBomLines),
+    showPallets: state.showPallets,
+    showDimensions: state.showDimensions,
+    showLabels: state.showLabels,
+    measurementsMode: state.measurementsMode,
+    activeGroupId: state.activeGroupId,
+    currentDesignName: state.currentDesignName,
+  };
+}
+
+function sameDoc(a: DesignDoc, b: DesignDoc): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 export type RackStore = RackState & RackActions;
@@ -161,9 +207,25 @@ function getItemPos(
 
 export const useRackStore = create<RackStore>()(
   persist(
-    (set, get) => ({
+    (set, get) => {
+      const setDesign = (partial: Partial<RackState>) => {
+        const current = get();
+        if (current.dragOrigin) {
+          set(partial);
+          return;
+        }
+        const history = pushPast(
+          { past: current.undoStack, future: current.redoStack },
+          designDoc(current),
+        );
+        set({ ...partial, undoStack: history.past, redoStack: history.future });
+      };
+      return {
       ...freshWorkingDesign(),
       viewReset: 0,
+      undoStack: [],
+      redoStack: [],
+      dragOrigin: null,
 
       setTab: (activeTab) => set({ activeTab }),
 
@@ -182,7 +244,7 @@ export const useRackStore = create<RackStore>()(
           visibleInFloorPlan: true,
           rowLayouts: [],
         };
-        set({
+        setDesign({
           groups: layout([...groups, newbie], facility.aisleWidthFt),
           activeGroupId: id,
         });
@@ -203,7 +265,7 @@ export const useRackStore = create<RackStore>()(
           xFt: row.xFt + 10,
           yFt: row.yFt + 12,
         }));
-        set({
+        setDesign({
           groups: layout([...groups, clone], facility.aisleWidthFt),
           activeGroupId: id,
         });
@@ -213,7 +275,7 @@ export const useRackStore = create<RackStore>()(
         const { groups, activeGroupId, facility } = get();
         if (groups.length <= 1) return;
         const next = groups.filter((g) => g.id !== id);
-        set({
+        setDesign({
           groups: layout(next, facility.aisleWidthFt),
           activeGroupId: activeGroupId === id ? next[0].id : activeGroupId,
           selectedItems: [],
@@ -245,13 +307,13 @@ export const useRackStore = create<RackStore>()(
           patch.baysPerRow !== undefined ||
           patch.beamLength !== undefined ||
           patch.rowSpacerLength !== undefined;
-        set({
+        setDesign({
           groups: needsLayout ? layout(mapped, facility.aisleWidthFt) : mapped,
         });
       },
 
       toggleVisibility: (id, visible) =>
-        set({
+        setDesign({
           groups: get().groups.map((g) =>
             g.id === id ? { ...g, visibleInFloorPlan: visible } : g,
           ),
@@ -272,7 +334,7 @@ export const useRackStore = create<RackStore>()(
                 facility.aisleWidthFt,
               )
             : get().groups;
-        set({
+        setDesign({
           facility,
           groups,
           selectedItems: patch.aisleWidthFt !== undefined ? [] : get().selectedItems,
@@ -297,7 +359,7 @@ export const useRackStore = create<RackStore>()(
         if (widthFt < 10 || lengthFt < 10) return;
         const { groups, safetyElements, buildingFeatures, facility } = get();
         const shift = (xFt: number, yFt: number) => ({ xFt: xFt - minX, yFt: yFt - minY });
-        set({
+        setDesign({
           facility: sanitizeFacility({
             ...facility,
             widthFt,
@@ -333,7 +395,7 @@ export const useRackStore = create<RackStore>()(
             ? crypto.randomUUID()
             : `wall-${Date.now()}`;
         const facility = get().facility;
-        set({
+        setDesign({
           facility: {
             ...facility,
             interiorWalls: [...(facility.interiorWalls ?? []), { id, points }],
@@ -343,7 +405,7 @@ export const useRackStore = create<RackStore>()(
 
       removeInteriorWall: (id) => {
         const facility = get().facility;
-        set({
+        setDesign({
           facility: {
             ...facility,
             interiorWalls: (facility.interiorWalls ?? []).filter((wall) => wall.id !== id),
@@ -353,7 +415,7 @@ export const useRackStore = create<RackStore>()(
 
       resetRowPositions: () => {
         const { groups, facility } = get();
-        set({
+        setDesign({
           groups: layout(
             groups.map((g) => ({ ...g, rowLayouts: [] })),
             facility.aisleWidthFt,
@@ -434,7 +496,7 @@ export const useRackStore = create<RackStore>()(
             });
           }
         }
-        set({ groups: nextGroups, safetyElements: nextSafety, buildingFeatures: nextFeatures });
+        setDesign({ groups: nextGroups, safetyElements: nextSafety, buildingFeatures: nextFeatures });
       },
 
       nudgeSelected: (dxFt, dyFt) => {
@@ -489,7 +551,7 @@ export const useRackStore = create<RackStore>()(
             );
           }
         }
-        set({
+        setDesign({
           groups: nextGroups,
           safetyElements: nextSafety,
           buildingFeatures: nextFeatures,
@@ -533,7 +595,7 @@ export const useRackStore = create<RackStore>()(
           return { ...g, numRows: rowLayouts.length, rowLayouts };
         });
 
-        set({
+        setDesign({
           groups: layout(nextGroups, facility.aisleWidthFt),
           safetyElements: nextSafety,
           buildingFeatures: nextFeatures,
@@ -558,7 +620,7 @@ export const useRackStore = create<RackStore>()(
           numSections: 1,
         };
         const list = [...safetyElements, next];
-        set({
+        setDesign({
           safetyElements: list,
           selectedItems: [{ type: "safety", safetyIndex: list.length - 1 }],
         });
@@ -575,14 +637,14 @@ export const useRackStore = create<RackStore>()(
           manDoor: draft.manDoor,
         });
         const list = [...buildingFeatures, next];
-        set({
+        setDesign({
           buildingFeatures: list,
           selectedItems: [{ type: "feature", featureId: next.id }],
         });
       },
 
       patchSafetyElement: (index, patch) => {
-        set({
+        setDesign({
           safetyElements: get().safetyElements.map((el, i) => {
             if (i !== index) return el;
             const next = { ...el, ...patch };
@@ -599,12 +661,12 @@ export const useRackStore = create<RackStore>()(
         const order: MeasurementsMode[] = ["selected", "all", "off"];
         const cur = get().measurementsMode;
         const next = order[(order.indexOf(cur) + 1) % order.length] ?? "selected";
-        set({ measurementsMode: next });
+        setDesign({ measurementsMode: next });
       },
 
       addBeamLevel: () => {
         const { groups, activeGroupId } = get();
-        set({
+        setDesign({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId || g.beamLevels.length >= 8) return g;
             const last = g.beamLevels[g.beamLevels.length - 1];
@@ -628,7 +690,7 @@ export const useRackStore = create<RackStore>()(
 
       removeBeamLevel: (idx) => {
         const { groups, activeGroupId, selectedBeamLevelIdx } = get();
-        set({
+        setDesign({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId || g.beamLevels.length <= 1) return g;
             return { ...g, beamLevels: g.beamLevels.filter((_, i) => i !== idx) };
@@ -639,7 +701,7 @@ export const useRackStore = create<RackStore>()(
 
       updateBeamLevel: (idx, field, value) => {
         const { groups, activeGroupId } = get();
-        set({
+        setDesign({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId) return g;
             const beamLevels = g.beamLevels.map((lvl, i) => {
@@ -663,7 +725,7 @@ export const useRackStore = create<RackStore>()(
 
       nudgeBeamLevel: (idx, deltaInches) => {
         const { groups, activeGroupId } = get();
-        set({
+        setDesign({
           groups: groups.map((g) => {
             if (g.id !== activeGroupId || !g.beamLevels[idx]) return g;
             const current = g.beamLevels[idx].height;
@@ -683,9 +745,9 @@ export const useRackStore = create<RackStore>()(
 
       setSelectedBeamLevelIdx: (selectedBeamLevelIdx) => set({ selectedBeamLevelIdx }),
 
-      setShowDimensions: (showDimensions) => set({ showDimensions }),
-      setShowLabels: (showLabels) => set({ showLabels }),
-      setShowPallets: (showPallets) => set({ showPallets }),
+      setShowDimensions: (showDimensions) => setDesign({ showDimensions }),
+      setShowLabels: (showLabels) => setDesign({ showLabels }),
+      setShowPallets: (showPallets) => setDesign({ showPallets }),
       setAutoRotate: (autoRotate) => set({ autoRotate }),
 
       applyDigitizedSpecs: (specs) => {
@@ -743,7 +805,7 @@ export const useRackStore = create<RackStore>()(
         }
         const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...data.facility });
         const groups = layout(data.groups, facility.aisleWidthFt);
-        set({
+        setDesign({
           groups,
           facility,
           safetyElements: Array.isArray(data.safetyElements) ? data.safetyElements : [],
@@ -756,13 +818,13 @@ export const useRackStore = create<RackStore>()(
       },
 
       resetDemo: () =>
-        set({
+        setDesign({
           ...freshWorkingDesign(),
           viewReset: get().viewReset + 1,
         }),
 
       updatePartNumber: (groupId, key, val) =>
-        set({
+        setDesign({
           groups: get().groups.map((g) => {
             if (g.id !== groupId) return g;
             const next = { ...g, partNumbers: { ...g.partNumbers, [key]: val } };
@@ -776,7 +838,7 @@ export const useRackStore = create<RackStore>()(
         }),
 
       updateUnitPrice: (groupId, key, val) =>
-        set({
+        setDesign({
           groups: get().groups.map((g) => {
             if (g.id !== groupId) return g;
             const priced = setPriceAnchor(g, key, val);
@@ -785,10 +847,10 @@ export const useRackStore = create<RackStore>()(
         }),
 
       addManualBomLine: () =>
-        set({ manualBomLines: [...get().manualBomLines, newManualBomLine()] }),
+        setDesign({ manualBomLines: [...get().manualBomLines, newManualBomLine()] }),
 
       updateManualBomLine: (id, patch) =>
-        set({
+        setDesign({
           manualBomLines: get().manualBomLines.map((line) => {
             if (line.id !== id) return line;
             const next = { ...line, ...patch, id: line.id };
@@ -803,7 +865,7 @@ export const useRackStore = create<RackStore>()(
         }),
 
       removeManualBomLine: (id) =>
-        set({ manualBomLines: get().manualBomLines.filter((line) => line.id !== id) }),
+        setDesign({ manualBomLines: get().manualBomLines.filter((line) => line.id !== id) }),
 
       getSnapshot: () => {
         const s = get();
@@ -820,9 +882,9 @@ export const useRackStore = create<RackStore>()(
         };
       },
 
-      applySnapshot: (state) => {
+      applySnapshot: (state, name) => {
         const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...state.facility });
-        set({
+        setDesign({
           groups: layout(state.groups, facility.aisleWidthFt),
           facility,
           safetyElements: state.safetyElements ?? [],
@@ -833,11 +895,70 @@ export const useRackStore = create<RackStore>()(
           showDimensions: state.showDimensions ?? get().showDimensions,
           showLabels: state.showLabels ?? get().showLabels,
           selectedItems: [],
+          ...(name !== undefined ? { currentDesignName: name } : {}),
         });
       },
 
-      setCurrentDesignName: (currentDesignName) => set({ currentDesignName }),
-    }),
+      setCurrentDesignName: (currentDesignName) => setDesign({ currentDesignName }),
+
+      undo: () => {
+        const current = get();
+        if (current.dragOrigin) return;
+        const step = undoStep(
+          { past: current.undoStack, future: current.redoStack },
+          designDoc(current),
+        );
+        if (!step) return;
+        set({
+          ...step.current,
+          undoStack: step.history.past,
+          redoStack: step.history.future,
+          selectedItems: [],
+          dragOrigin: null,
+        });
+      },
+
+      redo: () => {
+        const current = get();
+        if (current.dragOrigin) return;
+        const step = redoStep(
+          { past: current.undoStack, future: current.redoStack },
+          designDoc(current),
+        );
+        if (!step) return;
+        set({
+          ...step.current,
+          undoStack: step.history.past,
+          redoStack: step.history.future,
+          selectedItems: [],
+          dragOrigin: null,
+        });
+      },
+
+      beginDragHistory: () => {
+        const current = get();
+        if (current.dragOrigin) return;
+        set({ dragOrigin: designDoc(current) });
+      },
+
+      endDragHistory: () => {
+        const current = get();
+        const origin = current.dragOrigin;
+        if (!origin) return;
+        const now = designDoc(current);
+        if (sameDoc(origin, now)) {
+          set({ dragOrigin: null });
+          return;
+        }
+        const history = pushPast({ past: current.undoStack, future: current.redoStack }, origin);
+        set({
+          undoStack: history.past,
+          redoStack: history.future,
+          dragOrigin: null,
+        });
+      },
+    };
+    },
     {
       name: "rackcraft-pro-v2",
       skipHydration: true,
@@ -863,6 +984,9 @@ export const useRackStore = create<RackStore>()(
           manualBomLines: sanitizeManualBomLines(p.manualBomLines),
           selectedItems: [],
           measurementsMode: p.measurementsMode ?? "selected",
+          undoStack: [],
+          redoStack: [],
+          dragOrigin: null,
         };
       },
       partialize: (s) => ({

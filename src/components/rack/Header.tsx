@@ -1,9 +1,10 @@
-import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, RotateCcw, Upload } from "lucide-react";
+import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Undo2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DesignManager } from "@/components/rack/DesignManager";
 import { SourceLogo } from "@/components/rack/SourceLogo";
+import { isFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import { downloadText } from "@/lib/utils";
 
@@ -14,6 +15,10 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const toggleVisibility = useRackStore((s) => s.toggleVisibility);
   const importProject = useRackStore((s) => s.importProject);
   const resetDemo = useRackStore((s) => s.resetDemo);
+  const undo = useRackStore((s) => s.undo);
+  const redo = useRackStore((s) => s.redo);
+  const canUndo = useRackStore((s) => s.undoStack.length > 0);
+  const canRedo = useRackStore((s) => s.redoStack.length > 0);
   const facility = useRackStore((s) => s.facility);
   const safetyElements = useRackStore((s) => s.safetyElements);
   const buildingFeatures = useRackStore((s) => s.buildingFeatures);
@@ -24,6 +29,28 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const [designsOpen, setDesignsOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      const meta = e.metaKey || e.ctrlKey;
+      if (!meta) return;
+      const key = e.key.toLowerCase();
+      const undoKey = key === "z" && !e.shiftKey;
+      const redoKey = (key === "z" && e.shiftKey) || key === "y";
+      if (undoKey && isFloorPlanDrawing()) return;
+      if (!undoKey && !redoKey) return;
+      e.preventDefault();
+      if (undoKey) useRackStore.getState().undo();
+      else useRackStore.getState().redo();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -108,6 +135,32 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           }}
         >
           New Layout
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="px-2.5"
+          disabled={!canUndo}
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          onClick={undo}
+        >
+          <Undo2 className="size-4" />
+          <span className="hidden sm:inline">Undo</span>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="px-2.5"
+          disabled={!canRedo}
+          title="Redo (Ctrl+Shift+Z)"
+          aria-label="Redo"
+          onClick={redo}
+        >
+          <Redo2 className="size-4" />
+          <span className="hidden sm:inline">Redo</span>
         </Button>
         <div className="relative" ref={menuRef}>
           <Button
