@@ -12,14 +12,21 @@ export function formatInches(inches: number): string {
   return `${ft}'-${rem}"`;
 }
 
-export function downloadText(filename: string, contents: string, mime = "application/json") {
-  const blob = new Blob([contents], { type: mime });
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function downloadText(filename: string, contents: string, mime = "application/json") {
+  downloadBlob(filename, new Blob([contents], { type: mime }));
 }
 
 export function inchesLabel(inches: number): string {

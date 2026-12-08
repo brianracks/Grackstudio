@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { DesignManager } from "@/components/rack/DesignManager";
 import { SourceLogo } from "@/components/rack/SourceLogo";
 import { isFloorPlanDrawing } from "@/lib/rack/draw-flag";
+import { floorPlanPdfBlob, floorPlanPdfFilename } from "@/lib/rack/floor-plan-pdf";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
-import { downloadText } from "@/lib/utils";
+import { downloadBlob, downloadText } from "@/lib/utils";
 
 export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const groups = useRackStore((s) => s.groups);
@@ -27,8 +28,10 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const active = useActiveGroup();
   const [menuOpen, setMenuOpen] = useState(false);
   const [designsOpen, setDesignsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -53,6 +56,15 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   }, []);
 
   useEffect(() => {
+    if (!exportOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [exportOpen]);
+
+  useEffect(() => {
     if (!menuOpen) return;
     const onDoc = (e: MouseEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
@@ -72,7 +84,24 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
       manualBomLines,
     };
     downloadText("rackcraft-project.json", JSON.stringify(payload, null, 2));
-    toast.success("Project exported");
+    setExportOpen(false);
+    toast.success("Layout file downloaded");
+  }
+
+  function downloadFloorPlan() {
+    const date = new Date();
+    const name = currentDesignName?.trim() || "Untitled";
+    const blob = floorPlanPdfBlob({
+      name,
+      date,
+      facility,
+      groups,
+      safety: safetyElements,
+      features: buildingFeatures,
+    });
+    downloadBlob(floorPlanPdfFilename(name, date), blob);
+    setExportOpen(false);
+    toast.success("Floor plan PDF downloaded");
   }
 
   async function onImport(file: File | undefined) {
@@ -271,15 +300,50 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
         >
           <Upload className="size-3.5" />
         </Button>
-        <Button
-          variant="secondary"
-          size="icon-sm"
-          className="hidden sm:inline-flex"
-          onClick={exportProject}
-          aria-label="Export project"
-        >
-          <Download className="size-3.5" />
-        </Button>
+        <div className="relative flex" ref={exportRef}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            className="rounded-r-none px-2.5"
+            onClick={downloadFloorPlan}
+            aria-label="Download floor plan PDF"
+            title="Download floor plan PDF"
+          >
+            <Download className="size-4" />
+            <span className="hidden md:inline">PDF</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            className="rounded-l-none border-l border-border px-2"
+            aria-label="More download options"
+            aria-expanded={exportOpen}
+            title="More download options"
+            onClick={() => setExportOpen((open) => !open)}
+          >
+            <ChevronDown className="size-4" />
+          </Button>
+          {exportOpen ? (
+            <div className="absolute right-0 z-40 mt-12 w-52 rounded-xl border border-border bg-surface p-1 shadow-2xl">
+              <button
+                type="button"
+                className="flex h-11 w-full items-center rounded-lg px-3 text-left text-sm font-semibold hover:bg-surface-elevated"
+                onClick={downloadFloorPlan}
+              >
+                Floor plan (PDF)
+              </button>
+              <button
+                type="button"
+                className="flex h-11 w-full items-center rounded-lg px-3 text-left text-sm hover:bg-surface-elevated"
+                onClick={exportProject}
+              >
+                Layout file (for re-import)
+              </button>
+            </div>
+          ) : null}
+        </div>
         <Button variant="secondary" size="sm" onClick={() => window.print()}>
           <Printer className="size-3.5" />
           <span className="hidden sm:inline">Print</span>
