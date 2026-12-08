@@ -46,6 +46,49 @@ export function formatPlanLength(feet: number): string {
   return `${ft}'-${inches}"`;
 }
 
+export function planCentroid(points: PlanPoint[]): PlanPoint {
+  if (points.length === 0) return { xFt: 0, yFt: 0 };
+  let xFt = 0;
+  let yFt = 0;
+  for (const point of points) {
+    xFt += point.xFt;
+    yFt += point.yFt;
+  }
+  return { xFt: xFt / points.length, yFt: yFt / points.length };
+}
+
+/**
+ * Angle of a wall label in plan space (y down), kept in (-π/2, π/2]
+ * so the text reads left to right and is never upside down.
+ */
+export function readableSegmentAngle(from: PlanPoint, to: PlanPoint): number {
+  let angle = Math.atan2(to.yFt - from.yFt, to.xFt - from.xFt);
+  if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+  if (angle > Math.PI) angle -= Math.PI * 2;
+  return angle;
+}
+
+/** Unit normal in plan space that points away from `inside`. */
+export function outwardPlanNormal(
+  from: PlanPoint,
+  to: PlanPoint,
+  inside: PlanPoint,
+): { x: number; y: number } {
+  const dx = to.xFt - from.xFt;
+  const dy = to.yFt - from.yFt;
+  const len = Math.hypot(dx, dy) || 1;
+  let nx = -dy / len;
+  let ny = dx / len;
+  const midX = (from.xFt + to.xFt) / 2;
+  const midY = (from.yFt + to.yFt) / 2;
+  const towardInside = nx * (inside.xFt - midX) + ny * (inside.yFt - midY);
+  if (towardInside > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { x: nx, y: ny };
+}
+
 export function planBounds(points: PlanPoint[]): {
   minX: number;
   minY: number;

@@ -4,6 +4,8 @@ import {
   formatPlanLength,
   hitInteriorWall,
   nextPlanPoint,
+  outwardPlanNormal,
+  readableSegmentAngle,
   rebasePlanPoints,
   sanitizeFacility,
   sanitizeOutline,
@@ -46,6 +48,18 @@ describe("floor plan drawing", () => {
   it("formats a segment in feet and inches", () => {
     assert.equal(formatPlanLength(12), "12'-0\"");
     assert.equal(formatPlanLength(12.5), "12'-6\"");
+  });
+
+  it("keeps a wall length label upright and outside the building", () => {
+    const inside = { xFt: 50, yFt: 40 };
+    assert.ok(Math.abs(readableSegmentAngle({ xFt: 0, yFt: 0 }, { xFt: 10, yFt: 0 })) < 1e-9);
+    assert.ok(Math.abs(readableSegmentAngle({ xFt: 10, yFt: 0 }, { xFt: 0, yFt: 0 })) < 1e-9);
+    const down = readableSegmentAngle({ xFt: 0, yFt: 0 }, { xFt: 0, yFt: 10 });
+    assert.ok(down > -Math.PI / 2 - 1e-9 && down <= Math.PI / 2);
+    const top = outwardPlanNormal({ xFt: 0, yFt: 0 }, { xFt: 10, yFt: 0 }, inside);
+    assert.ok(top.y < 0);
+    const left = outwardPlanNormal({ xFt: 0, yFt: 10 }, { xFt: 0, yFt: 0 }, inside);
+    assert.ok(left.x < 0);
   });
 
   it("loads an older facility as a rectangle and keeps a saved outline", () => {
