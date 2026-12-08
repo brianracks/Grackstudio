@@ -63,8 +63,7 @@ export function DesignManager({
       return;
     }
     if (!window.confirm(`Load “${designName}”? Unsaved changes will be lost.`)) return;
-    applySnapshot(entry.state);
-    setCurrentDesignName(designName);
+    applySnapshot(entry.state, designName);
     setName(designName);
     onOpenChange(false);
     toast.success(`Loaded “${designName}”`);

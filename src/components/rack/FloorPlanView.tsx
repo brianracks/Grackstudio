@@ -29,6 +29,7 @@ import {
   planDistance,
   rebasePlanPoints,
 } from "@/lib/rack/plan-draw";
+import { setFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { useRackStore } from "@/lib/rack/store";
 import type { FloorPlanItem, MeasurementsMode, PlanPoint, SafetyType } from "@/lib/rack/types";
 import { backingStoreRatio } from "@/lib/utils";
@@ -140,6 +141,8 @@ export function FloorPlanView() {
     }
   }
 
+  useEffect(() => () => setFloorPlanDrawing(false), []);
+
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -220,6 +223,7 @@ export function FloorPlanView() {
     drawRef.current = null;
     rawPointerFt.current = null;
     gestureRef.current = null;
+    setFloorPlanDrawing(false);
     setDrawSession(null);
     redraw();
   }
@@ -230,6 +234,7 @@ export function FloorPlanView() {
     clearSelection();
     const session: DrawSession = { kind, points: [], hover: null };
     drawRef.current = session;
+    setFloorPlanDrawing(true);
     setDrawSession(session);
     redraw();
   }
@@ -299,6 +304,7 @@ export function FloorPlanView() {
     }
 
     if (pointersRef.current.size === 2) {
+      if (dragRef.current?.kind === "group") useRackStore.getState().endDragHistory();
       gestureRef.current = "pinch";
       const pts = [...pointersRef.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -380,6 +386,7 @@ export function FloorPlanView() {
           if (feature) starts.push({ item, xFt: feature.xFt, yFt: feature.yFt });
         }
       }
+      useRackStore.getState().beginDragHistory();
       dragRef.current = {
         kind: "group",
         additive: false,
@@ -499,6 +506,7 @@ export function FloorPlanView() {
         }
       }
     }
+    if (drag?.kind === "group") useRackStore.getState().endDragHistory();
     marqueeRef.current = null;
     dragRef.current = null;
     redraw();
@@ -519,7 +527,7 @@ export function FloorPlanView() {
         if (
           e.key === "Delete" ||
           e.key === "Backspace" ||
-          (e.key.toLowerCase() === "z" && (e.metaKey || e.ctrlKey))
+          (e.key.toLowerCase() === "z" && !e.shiftKey && (e.metaKey || e.ctrlKey))
         ) {
           e.preventDefault();
           drawActionsRef.current.undoDrawPoint();
