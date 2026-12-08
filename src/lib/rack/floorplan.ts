@@ -9,7 +9,13 @@ import {
 } from "./building-features";
 import { getRowMultiplicity, rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
-import { formatPlanLength, planDistance } from "./plan-draw";
+import {
+  formatPlanLength,
+  outwardPlanNormal,
+  planCentroid,
+  planDistance,
+  readableSegmentAngle,
+} from "./plan-draw";
 import type {
   BuildingFeature,
   BuildingFeatureKind,
@@ -75,8 +81,8 @@ export function computeFloorPlanView(
   panY = 0,
 ): FloorPlanView {
   const baseScale = Math.min(
-    (width - 88) / facility.widthFt,
-    (height - 88) / facility.lengthFt,
+    (width - 120) / facility.widthFt,
+    (height - 120) / facility.lengthFt,
   );
   const scale = baseScale * zoom;
   const facPxW = facility.widthFt * scale;
@@ -142,24 +148,60 @@ function drawPlanChain(
   ctx.restore();
 }
 
+function roundLabelRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
 function drawSegmentLength(
   ctx: CanvasRenderingContext2D,
   view: FloorPlanView,
   from: PlanPoint,
   to: PlanPoint,
+  inside: PlanPoint,
 ) {
+  if (planDistance(from, to) < 0.05) return;
   const a = feetToCanvas(from, view);
   const b = feetToCanvas(to, view);
+  const span = Math.hypot(b.x - a.x, b.y - a.y);
+  if (span < 2) return;
   const label = formatPlanLength(planDistance(from, to));
+  const normal = outwardPlanNormal(from, to, inside);
+  const fontPx = Math.round(Math.max(11, Math.min(15, 9 + view.scale * 0.45)));
+  const offset = fontPx * 0.5 + 12;
+  const mx = (a.x + b.x) / 2 + normal.x * offset;
+  const my = (a.y + b.y) / 2 + normal.y * offset;
   ctx.save();
-  ctx.font = "700 12px 'Source Code Pro', monospace";
+  ctx.translate(mx, my);
+  ctx.rotate(readableSegmentAngle(from, to));
+  ctx.font = `700 ${fontPx}px 'Source Code Pro', monospace`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = "#ffffff";
-  ctx.strokeText(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 12);
+  const textWidth = ctx.measureText(label).width;
+  const padX = 5;
+  const boxW = textWidth + padX * 2;
+  const boxH = fontPx + 6;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.strokeStyle = "rgba(15, 23, 32, 0.16)";
+  ctx.lineWidth = 1;
+  roundLabelRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 4);
+  ctx.fill();
+  ctx.stroke();
   ctx.fillStyle = "#0f1720";
-  ctx.fillText(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 12);
+  ctx.fillText(label, 0, 0);
   ctx.restore();
 }
 
@@ -168,13 +210,14 @@ function drawChainSegmentLengths(
   view: FloorPlanView,
   points: PlanPoint[],
   closed: boolean,
+  inside: PlanPoint,
 ) {
   if (points.length < 2) return;
   for (let i = 1; i < points.length; i++) {
-    drawSegmentLength(ctx, view, points[i - 1], points[i]);
+    drawSegmentLength(ctx, view, points[i - 1], points[i], inside);
   }
   if (closed && points.length > 2) {
-    drawSegmentLength(ctx, view, points[points.length - 1], points[0]);
+    drawSegmentLength(ctx, view, points[points.length - 1], points[0], inside);
   }
 }
 
@@ -777,29 +820,8 @@ export function drawFloorPlan(
   ctx.lineCap = "round";
   if (exterior) {
     strokePlanLoop(ctx, view, exterior);
-    drawChainSegmentLengths(ctx, view, exterior, true);
   } else if (!drawingOutline) {
     ctx.strokeRect(startX, startY, facPxW, facPxL);
-    ctx.save();
-    ctx.font = "700 12px 'Source Code Pro', monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#ffffff";
-    ctx.fillStyle = "#0f1720";
-    const horizontalTop = formatPlanLength(facility.widthFt);
-    const horizontalBottom = formatPlanLength(facility.widthFt);
-    const verticalLeft = formatPlanLength(facility.lengthFt);
-    const verticalRight = formatPlanLength(facility.lengthFt);
-    ctx.strokeText(horizontalTop, startX + facPxW / 2, startY - 12);
-    ctx.fillText(horizontalTop, startX + facPxW / 2, startY - 12);
-    ctx.strokeText(horizontalBottom, startX + facPxW / 2, startY + facPxL + 12);
-    ctx.fillText(horizontalBottom, startX + facPxW / 2, startY + facPxL + 12);
-    ctx.strokeText(verticalLeft, startX - 12, startY + facPxL / 2);
-    ctx.fillText(verticalLeft, startX - 12, startY + facPxL / 2);
-    ctx.strokeText(verticalRight, startX + facPxW + 12, startY + facPxL / 2);
-    ctx.fillText(verticalRight, startX + facPxW + 12, startY + facPxL / 2);
-    ctx.restore();
   }
 
   ctx.fillStyle = "#0284c7";
@@ -810,7 +832,7 @@ export function drawFloorPlan(
       ? `Custom outline · ${facility.widthFt}' W  ×  ${facility.lengthFt}' L`
       : `${facility.widthFt}' W  ×  ${facility.lengthFt}' L`,
     startX + facPxW / 2,
-    startY - 10,
+    startY - 46,
   );
 
   for (let gIdx = 0; gIdx < groups.length; gIdx++) {
@@ -922,16 +944,11 @@ export function drawFloorPlan(
 
   for (const wall of interiorWalls) {
     drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#9ca3af", wall.id === selectedWallId ? 3.5 : 2);
-    drawChainSegmentLengths(ctx, view, wall.points, false);
   }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
     const color = draft.kind === "outline" ? "#0284c7" : "#9ca3af";
     drawPlanChain(ctx, view, chain, false, color, draft.kind === "outline" ? 3 : 2);
-    if (draft.points.length > 0 && draft.hover) {
-      const last = draft.points[draft.points.length - 1];
-      drawSegmentLength(ctx, view, last, draft.hover);
-    }
     if (draft.kind === "outline" && draft.points.length > 0) {
       const first = feetToCanvas(draft.points[0], view);
       ctx.fillStyle = "#0284c7";
@@ -939,6 +956,37 @@ export function drawFloorPlan(
       ctx.arc(first.x, first.y, 6, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  const buildingCenter = { xFt: facility.widthFt / 2, yFt: facility.lengthFt / 2 };
+  if (exterior) {
+    drawChainSegmentLengths(ctx, view, exterior, true, planCentroid(exterior));
+  } else if (!drawingOutline) {
+    drawChainSegmentLengths(
+      ctx,
+      view,
+      [
+        { xFt: 0, yFt: 0 },
+        { xFt: facility.widthFt, yFt: 0 },
+        { xFt: facility.widthFt, yFt: facility.lengthFt },
+        { xFt: 0, yFt: facility.lengthFt },
+      ],
+      true,
+      buildingCenter,
+    );
+  }
+  for (const wall of interiorWalls) {
+    drawChainSegmentLengths(ctx, view, wall.points, false, buildingCenter);
+  }
+  if (draft && draft.points.length >= 2) {
+    const inside = draft.points.length >= 3 ? planCentroid(draft.points) : buildingCenter;
+    drawChainSegmentLengths(ctx, view, draft.points, false, inside);
+  }
+  if (draft && draft.points.length > 0 && draft.hover) {
+    const last = draft.points[draft.points.length - 1];
+    const inside =
+      draft.points.length >= 3 ? planCentroid(draft.points) : buildingCenter;
+    drawSegmentLength(ctx, view, last, draft.hover, inside);
   }
 
   if (marquee) {
