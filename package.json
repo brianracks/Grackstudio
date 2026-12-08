@@ -16,7 +16,7 @@
     "preview:stop": "node scripts/preview.mjs stop",
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
-    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-host-message.test.ts src/lib/rack/beam-height.test.ts src/lib/rack/part-numbers.test.ts src/lib/rack/steel.test.ts src/lib/rack/manual-bom.test.ts src/lib/rack/plan-draw.test.ts src/lib/rack/guard-rail.test.ts src/lib/rack/pallet-loads.test.ts src/lib/rack/building-features.test.ts src/lib/rack/fresh-design.test.ts src/lib/rack/design-history.test.ts",
+    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-host-message.test.ts src/lib/rack/beam-height.test.ts src/lib/rack/part-numbers.test.ts src/lib/rack/steel.test.ts src/lib/rack/manual-bom.test.ts src/lib/rack/plan-draw.test.ts src/lib/rack/guard-rail.test.ts src/lib/rack/pallet-loads.test.ts src/lib/rack/building-features.test.ts src/lib/rack/fresh-design.test.ts src/lib/rack/design-history.test.ts src/lib/rack/floor-plan-pdf.test.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
@@ -35,6 +35,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "jose": "6.2.9",
+    "jspdf": "^4.2.1",
     "kysely": "^0.28.5",
     "lightningcss": "^1.28.0",
     "lucide-react": "^0.510.0",
