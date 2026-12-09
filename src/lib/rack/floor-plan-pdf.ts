@@ -3,7 +3,13 @@ import { FEATURE_TITLES, featureBodyCorners, featureClearanceCorners } from "./b
 import { rowFootprint } from "./geometry.ts";
 import { guardRailPath } from "./guard-rail.ts";
 import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
-import { formatPlanLength, outwardPlanNormal, planCentroid, readableSegmentAngle } from "./plan-draw.ts";
+import {
+  formatPlanLength,
+  outwardPlanNormal,
+  planCentroid,
+  planSegmentLengths,
+  readableSegmentAngle,
+} from "./plan-draw.ts";
 import type {
   BuildingFeature,
   ConfigGroup,
@@ -418,6 +424,33 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput) {
   for (const feature of input.features) {
     if (y > PAGE_H - MARGIN) break;
     doc.text(`${feature.label || FEATURE_TITLES[feature.kind]}  ·  ${FEATURE_TITLES[feature.kind]}`, MARGIN, y);
+    y += 13;
+  }
+  y += 16;
+  if (y > PAGE_H - MARGIN) return;
+  doc.setFont("helvetica", "bold");
+  doc.text("Walls", MARGIN, y);
+  doc.setFont("helvetica", "normal");
+  y += 14;
+  const exterior =
+    input.facility.outline && input.facility.outline.length >= 3
+      ? input.facility.outline
+      : [
+          { xFt: 0, yFt: 0 },
+          { xFt: input.facility.widthFt, yFt: 0 },
+          { xFt: input.facility.widthFt, yFt: input.facility.lengthFt },
+          { xFt: 0, yFt: input.facility.lengthFt },
+        ];
+  doc.text(`Exterior  ${planSegmentLengths(exterior, true).map(formatPlanLength).join("  ·  ")}`, MARGIN, y);
+  y += 13;
+  const interiors = input.facility.interiorWalls ?? [];
+  if (interiors.length === 0) {
+    doc.text("No interior walls.", MARGIN, y);
+    return;
+  }
+  for (const wall of interiors) {
+    if (y > PAGE_H - MARGIN) break;
+    doc.text(`Interior  ${planSegmentLengths(wall.points, false).map(formatPlanLength).join("  ·  ")}`, MARGIN, y);
     y += 13;
   }
 }

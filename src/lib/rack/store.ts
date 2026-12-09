@@ -77,6 +77,7 @@ interface RackActions {
   setFacility: (patch: Partial<Facility>) => void;
   commitFloorOutline: (points: PlanPoint[]) => void;
   addInteriorWall: (points: PlanPoint[]) => void;
+  replaceInteriorWall: (id: string, points: PlanPoint[]) => void;
   removeInteriorWall: (id: string) => void;
   resetRowPositions: () => void;
   setSelectedItems: (items: FloorPlanItem[]) => void;
@@ -436,6 +437,19 @@ export const useRackStore = create<RackStore>()(
           facility: {
             ...facility,
             interiorWalls: [...(facility.interiorWalls ?? []), { id, points }],
+          },
+        });
+      },
+
+      replaceInteriorWall: (id, points) => {
+        if (points.length < 2) return;
+        const facility = get().facility;
+        setDesign({
+          facility: {
+            ...facility,
+            interiorWalls: (facility.interiorWalls ?? []).map((wall) =>
+              wall.id === id ? { ...wall, points } : wall,
+            ),
           },
         });
       },

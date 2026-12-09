@@ -21,7 +21,7 @@ import type {
   SrcPath,
   SrcPoint,
 } from "@/lib/rack/import/types";
-import { formatPlanLength, planDistance } from "@/lib/rack/plan-draw";
+import { formatPlanLength, parsePlanLength, planDistance } from "@/lib/rack/plan-draw";
 import { addProjectDocument, loadProjectLibrary, saveProjectLibrary } from "@/lib/rack/projects";
 import { useRackStore } from "@/lib/rack/store";
 import { SpecSheets } from "@/components/rack/SpecSheets";
@@ -504,7 +504,7 @@ function ImageTools({
             <Input
               className="h-11"
               inputMode="decimal"
-              placeholder="Distance"
+              placeholder={`24' 6" or 294"`}
               aria-label="Known distance"
               value={review.distance}
               onChange={(event) => onChange({ distance: event.target.value })}
@@ -530,16 +530,15 @@ function ImageTools({
                 toast.error("Tap two points on the image first.");
                 return;
               }
-              const distance = Number(review.distance);
               const pixels = Math.hypot(
                 review.calB.x - review.calA.x,
                 review.calB.y - review.calA.y,
               );
-              if (!(distance > 0) || pixels < 2) {
+              const feet = knownDistanceFeet(review.distance, review.distanceUnit);
+              if (feet == null || pixels < 2) {
                 toast.error("Enter the real distance between those points.");
                 return;
               }
-              const feet = review.distanceUnit === "ft" ? distance : distance / 12;
               onChange({ feetPerUnit: feet / pixels });
               toast.success("Scale set");
             }}
@@ -1283,4 +1282,17 @@ async function suggestImageOutline(dataUrl: string): Promise<SrcPoint[] | null> 
   const corners = suggestOutline(width, height, pixels.data);
   if (!corners) return null;
   return corners.map((point) => ({ x: point.x / scale, y: point.y / scale }));
+}
+
+/** A bare number follows the feet/inches menu. 24'6", 24 6, and 294" are already a length. */
+function knownDistanceFeet(raw: string, unit: "ft" | "in"): number | null {
+  const text = raw.trim();
+  if (!text) return null;
+  if (!/^\d+(?:\.\d+)?$/.test(text)) {
+    const parsed = parsePlanLength(text);
+    return parsed != null && parsed > 0 ? parsed : null;
+  }
+  const amount = Number(text);
+  if (!(amount > 0)) return null;
+  return unit === "in" ? amount / 12 : amount;
 }
