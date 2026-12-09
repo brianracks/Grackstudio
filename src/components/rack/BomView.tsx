@@ -1,8 +1,9 @@
 import { Plus, Trash2 } from "lucide-react";
 import { computeBom } from "@/lib/rack/bom";
+import { formatPlanLength, planSegmentLengths } from "@/lib/rack/plan-draw";
 import { getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useRackStore } from "@/lib/rack/store";
-import type { PartKey } from "@/lib/rack/types";
+import type { Facility, PartKey } from "@/lib/rack/types";
 
 const GROUP_KEYS: PartKey[] = [
   "upright",
@@ -20,6 +21,7 @@ function isGroupKey(key: string): key is PartKey {
 }
 
 export function BomView() {
+  const facility = useRackStore((s) => s.facility);
   const groups = useRackStore((s) => s.groups);
   const safety = useRackStore((s) => s.safetyElements);
   const manualLines = useRackStore((s) => s.manualBomLines);
@@ -50,6 +52,7 @@ export function BomView() {
           </div>
         </div>
 
+        <WallLengths facility={facility} />
         <div className="overflow-hidden rounded-xl border border-border bg-surface">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -272,5 +275,34 @@ export function BomView() {
         </div>
       </div>
     </div>
+  );
+}
+
+function WallLengths({ facility }: { facility: Facility }) {
+  const exterior =
+    facility.outline && facility.outline.length >= 3
+      ? facility.outline
+      : [
+          { xFt: 0, yFt: 0 },
+          { xFt: facility.widthFt, yFt: 0 },
+          { xFt: facility.widthFt, yFt: facility.lengthFt },
+          { xFt: 0, yFt: facility.lengthFt },
+        ];
+  const interiors = facility.interiorWalls ?? [];
+  return (
+    <section className="rounded-xl border border-border bg-surface p-4">
+      <h3 className="text-sm font-semibold">Walls</h3>
+      <ul className="mt-2 space-y-1 text-sm text-muted">
+        <li>Exterior {planSegmentLengths(exterior, true).map(formatPlanLength).join(" · ")}</li>
+        {interiors.length === 0
+          ? <li>No interior walls</li>
+          : interiors.map((wall, index) => (
+              <li key={wall.id}>
+                Interior {index + 1}{" "}
+                {planSegmentLengths(wall.points, false).map(formatPlanLength).join(" · ")}
+              </li>
+            ))}
+      </ul>
+    </section>
   );
 }

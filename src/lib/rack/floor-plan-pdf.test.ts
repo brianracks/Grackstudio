@@ -47,6 +47,8 @@ describe("floor plan pdf", () => {
     assert.ok(raw.includes("North Warehouse"));
     assert.ok(raw.includes("Acme Bay"));
     assert.ok(raw.includes("feet and inches"));
+    assert.ok(raw.includes("120' 0\""));
+    assert.ok(raw.includes("100' 0\""));
     assert.ok(raw.includes("(N)"));
   });
 });
