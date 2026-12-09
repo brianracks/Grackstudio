@@ -34,6 +34,7 @@ describe("floor plan pdf", () => {
   it("writes a vector PDF that names the layout", () => {
     const doc = buildFloorPlanPdf({
       name: "Acme Bay",
+      projectName: "North Warehouse",
       date: new Date(2026, 11, 8),
       facility,
       groups: [],
@@ -43,6 +44,7 @@ describe("floor plan pdf", () => {
     assert.equal(doc.getNumberOfPages(), 2);
     const raw = doc.output();
     assert.ok(raw.startsWith("%PDF"));
+    assert.ok(raw.includes("North Warehouse"));
     assert.ok(raw.includes("Acme Bay"));
     assert.ok(raw.includes("feet and inches"));
     assert.ok(raw.includes("(N)"));

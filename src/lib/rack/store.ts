@@ -10,6 +10,7 @@ import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./ge
 import { sameFloorPlanItem } from "./lasso";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
+import { designFingerprint, findDesign, freshDesignSnapshot, loadProjectLibrary, migrateRackPersistState } from "./projects";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
@@ -48,6 +49,11 @@ interface RackState {
   manualBomLines: ManualBomLine[];
   measurementsMode: MeasurementsMode;
   currentDesignName: string | null;
+  currentProjectId: string | null;
+  currentProjectName: string | null;
+  currentDesignId: string | null;
+  /** Fingerprint of the last saved or opened drawing. Not persisted. */
+  cleanFingerprint: string | null;
   selectedBeamLevelIdx: number | null;
   /** Bumps when New Layout runs so the 3D camera returns to the start view. */
   viewReset: number;
@@ -133,8 +139,19 @@ interface RackActions {
       showLabels?: boolean;
     },
     name?: string | null,
+    link?: { projectId: string | null; projectName: string | null; designId: string | null },
   ) => void;
   setCurrentDesignName: (name: string | null) => void;
+  setDesignLink: (link: {
+    currentProjectId: string | null;
+    currentProjectName: string | null;
+    currentDesignId: string | null;
+    currentDesignName: string | null;
+  }) => void;
+  markClean: () => void;
+  isWorkingDirty: () => boolean;
+  establishBaseline: () => void;
+  detachDesign: () => void;
   undo: () => void;
   redo: () => void;
   beginDragHistory: () => void;
@@ -153,6 +170,9 @@ interface DesignDoc {
   measurementsMode: MeasurementsMode;
   activeGroupId: string;
   currentDesignName: string | null;
+  currentProjectId: string | null;
+  currentProjectName: string | null;
+  currentDesignId: string | null;
 }
 
 function designDoc(state: RackState): DesignDoc {
@@ -168,6 +188,9 @@ function designDoc(state: RackState): DesignDoc {
     measurementsMode: state.measurementsMode,
     activeGroupId: state.activeGroupId,
     currentDesignName: state.currentDesignName,
+    currentProjectId: state.currentProjectId,
+    currentProjectName: state.currentProjectName,
+    currentDesignId: state.currentDesignId,
   };
 }
 
@@ -230,6 +253,7 @@ export const useRackStore = create<RackStore>()(
       return {
       ...freshWorkingDesign(),
       viewReset: 0,
+      cleanFingerprint: null,
       undoStack: [],
       redoStack: [],
       dragOrigin: null,
@@ -844,11 +868,13 @@ export const useRackStore = create<RackStore>()(
         return null;
       },
 
-      resetDemo: () =>
+      resetDemo: () => {
         setDesign({
           ...freshWorkingDesign(),
           viewReset: get().viewReset + 1,
-        }),
+        });
+        set({ cleanFingerprint: designFingerprint(get().getSnapshot()) });
+      },
 
       updatePartNumber: (groupId, key, val) =>
         setDesign({
@@ -909,7 +935,7 @@ export const useRackStore = create<RackStore>()(
         };
       },
 
-      applySnapshot: (state, name) => {
+      applySnapshot: (state, name, link) => {
         const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...state.facility });
         setDesign({
           groups: layout(state.groups, facility.aisleWidthFt),
@@ -923,10 +949,58 @@ export const useRackStore = create<RackStore>()(
           showLabels: state.showLabels ?? get().showLabels,
           selectedItems: [],
           ...(name !== undefined ? { currentDesignName: name } : {}),
+          ...(link
+            ? {
+                currentProjectId: link.projectId,
+                currentProjectName: link.projectName,
+                currentDesignId: link.designId,
+              }
+            : {}),
         });
+        set({ cleanFingerprint: designFingerprint(get().getSnapshot()) });
       },
 
       setCurrentDesignName: (currentDesignName) => setDesign({ currentDesignName }),
+
+      setDesignLink: (link) => setDesign(link),
+
+      markClean: () => set({ cleanFingerprint: designFingerprint(get().getSnapshot()) }),
+
+      isWorkingDirty: () => {
+        const clean = get().cleanFingerprint;
+        if (!clean) return false;
+        return designFingerprint(get().getSnapshot()) !== clean;
+      },
+
+      detachDesign: () => {
+        setDesign({
+          currentProjectId: null,
+          currentProjectName: null,
+          currentDesignId: null,
+          currentDesignName: null,
+        });
+        set({ cleanFingerprint: designFingerprint(freshDesignSnapshot()) });
+      },
+
+      establishBaseline: () => {
+        const current = get();
+        let storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null =
+          null;
+        try {
+          if (typeof localStorage !== "undefined") storage = localStorage;
+        } catch {
+          storage = null;
+        }
+        if (!storage) {
+          set({ cleanFingerprint: designFingerprint(freshDesignSnapshot()) });
+          return;
+        }
+        const library = loadProjectLibrary(storage);
+        const saved = findDesign(library, current.currentProjectId, current.currentDesignId);
+        set({
+          cleanFingerprint: designFingerprint(saved ? saved.design.state : freshDesignSnapshot()),
+        });
+      },
 
       undo: () => {
         const current = get();
@@ -1011,11 +1085,21 @@ export const useRackStore = create<RackStore>()(
           manualBomLines: sanitizeManualBomLines(p.manualBomLines),
           selectedItems: [],
           measurementsMode: p.measurementsMode ?? "selected",
+          currentProjectId: typeof p.currentProjectId === "string" ? p.currentProjectId : null,
+          currentProjectName: typeof p.currentProjectName === "string" ? p.currentProjectName : null,
+          currentDesignId: typeof p.currentDesignId === "string" ? p.currentDesignId : null,
+          cleanFingerprint: null,
           undoStack: [],
           redoStack: [],
           dragOrigin: null,
         };
       },
+      version: 1,
+      migrate: (persisted, version) =>
+        migrateRackPersistState(
+          (persisted && typeof persisted === "object" ? persisted : {}) as Record<string, unknown>,
+          version,
+        ),
       partialize: (s) => ({
         groups: s.groups,
         activeGroupId: s.activeGroupId,
@@ -1028,6 +1112,9 @@ export const useRackStore = create<RackStore>()(
         showLabels: s.showLabels,
         measurementsMode: s.measurementsMode,
         currentDesignName: s.currentDesignName,
+        currentProjectId: s.currentProjectId,
+        currentProjectName: s.currentProjectName,
+        currentDesignId: s.currentDesignId,
       }),
     },
   ),

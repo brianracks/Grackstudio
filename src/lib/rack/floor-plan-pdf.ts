@@ -12,6 +12,7 @@ const BAND_H = 78;
 
 export interface FloorPlanPdfInput {
   name: string;
+  projectName?: string;
   date: Date;
   facility: Facility;
   groups: ConfigGroup[];
@@ -317,10 +318,11 @@ function drawTitleBand(doc: jsPDF, input: FloorPlanPdfInput, scale: number) {
   doc.text("RackCraft Pro  ·  Floor plan", MARGIN + 10, top + 16);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
+  const project = input.projectName?.trim() || "Untitled";
   const name = input.name.trim() || "Untitled";
-  doc.text(`Layout: ${name}`, MARGIN + 10, top + 32);
-  doc.text(`Date: ${isoDate(input.date)}`, MARGIN + 10, top + 46);
-  doc.text("Units: feet and inches", MARGIN + 10, top + 60);
+  doc.text(`Project: ${project}`, MARGIN + 10, top + 32);
+  doc.text(`Design: ${name}`, MARGIN + 10, top + 46);
+  doc.text(`Date: ${isoDate(input.date)}  ·  feet and inches`, MARGIN + 10, top + 60);
   doc.text(
     `Overall: ${formatPlanLength(input.facility.widthFt)} W  ×  ${formatPlanLength(input.facility.lengthFt)} L`,
     MARGIN + 250,
@@ -354,7 +356,13 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput) {
   doc.text("Rack summary", MARGIN, MARGIN + 16);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
-  doc.text(`${input.name.trim() || "Untitled"}   ·   ${isoDate(input.date)}   ·   units: feet and inches`, MARGIN, MARGIN + 32);
+  const project = input.projectName?.trim() || "Untitled";
+  const name = input.name.trim() || "Untitled";
+  doc.text(
+    `${project}   ·   ${name}   ·   ${isoDate(input.date)}   ·   units: feet and inches`,
+    MARGIN,
+    MARGIN + 32,
+  );
   const headers = ["Group", "Rows", "Bays", "Beam", "Frame depth", "Upright", "On plan"];
   let y = MARGIN + 52;
   doc.setFont("helvetica", "bold");

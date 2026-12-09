@@ -65,6 +65,9 @@ describe("fresh working design", () => {
     assert.equal(reset.measurementsMode, "selected");
     assert.equal(reset.activeTab, "elevation");
     assert.equal(reset.currentDesignName, null);
+    assert.equal(reset.currentProjectId, null);
+    assert.equal(reset.currentProjectName, null);
+    assert.equal(reset.currentDesignId, null);
     assert.equal(reset.manualBomLines.length, 0);
     assert.equal(reset.safetyElements.length, 0);
     assert.equal(reset.buildingFeatures.length, 0);
