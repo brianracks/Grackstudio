@@ -7,14 +7,18 @@ export function Modal({
   open,
   onOpenChange,
   title,
+  description = "Save, load, or delete named warehouse layouts.",
   children,
   className,
+  bodyClassName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  description?: string;
   children: ReactNode;
   className?: string;
+  bodyClassName?: string;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -29,15 +33,15 @@ export function Modal({
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <div>
               <Dialog.Title className="text-sm font-semibold">{title}</Dialog.Title>
-              <Dialog.Description className="sr-only">
-                Save, load, or delete named warehouse layouts.
-              </Dialog.Description>
+              <Dialog.Description className="sr-only">{description}</Dialog.Description>
             </div>
             <Dialog.Close className="inline-flex size-9 items-center justify-center rounded-md text-muted hover:bg-surface-elevated hover:text-foreground">
               <X className="size-4" />
             </Dialog.Close>
           </div>
-          <div className="max-h-[min(70vh,32rem)] overflow-y-auto p-4 custom-scroll">{children}</div>
+          <div className={cn("max-h-[min(78vh,40rem)] overflow-y-auto p-4 custom-scroll", bodyClassName)}>
+            {children}
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

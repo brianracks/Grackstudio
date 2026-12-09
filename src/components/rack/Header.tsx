@@ -1,8 +1,9 @@
-import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Undo2, Upload } from "lucide-react";
+import { ChevronDown, Download, FilePlus2, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Save, Undo2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { DesignManager } from "@/components/rack/DesignManager";
+import { ProjectsPanel } from "@/components/rack/ProjectsPanel";
+import { loadProjectLibrary, overwriteDesign, saveProjectLibrary } from "@/lib/rack/projects";
 import { SourceLogo } from "@/components/rack/SourceLogo";
 import { isFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { floorPlanPdfBlob, floorPlanPdfFilename } from "@/lib/rack/floor-plan-pdf";
@@ -25,9 +26,12 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const buildingFeatures = useRackStore((s) => s.buildingFeatures);
   const manualBomLines = useRackStore((s) => s.manualBomLines);
   const currentDesignName = useRackStore((s) => s.currentDesignName);
+  const currentProjectName = useRackStore((s) => s.currentProjectName);
+  const unsaved = useRackStore((s) => s.isWorkingDirty());
   const active = useActiveGroup();
   const [menuOpen, setMenuOpen] = useState(false);
   const [designsOpen, setDesignsOpen] = useState(false);
+  const [saveAs, setSaveAs] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -93,6 +97,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
     const name = currentDesignName?.trim() || "Untitled";
     const blob = floorPlanPdfBlob({
       name,
+      projectName: currentProjectName ?? "",
       date,
       facility,
       groups,
@@ -116,10 +121,37 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
     }
   }
 
+  function saveNow() {
+    const state = useRackStore.getState();
+    if (!state.currentProjectId || !state.currentDesignId) {
+      setSaveAs(true);
+      setDesignsOpen(true);
+      toast("Name the design to save it into a project.");
+      return;
+    }
+    const library = loadProjectLibrary(localStorage);
+    const next = overwriteDesign(
+      library,
+      state.currentProjectId,
+      state.currentDesignId,
+      state.getSnapshot(),
+    );
+    if (!next || !saveProjectLibrary(localStorage, next)) {
+      toast.error("Could not save. Use Save as to keep this layout.");
+      setSaveAs(true);
+      setDesignsOpen(true);
+      return;
+    }
+    state.markClean();
+    toast.success("Saved");
+  }
+
   const visibleCount = groups.filter((g) => g.visibleInFloorPlan !== false).length;
+  const projectLabel = currentProjectName?.trim() || "No project";
+  const designLabel = currentDesignName?.trim() || "Untitled";
 
   return (
-    <header className="no-print flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 sm:px-4">
+    <header className="no-print flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5 sm:px-4">
       <div className="flex min-w-0 items-center gap-3">
         <Button
           variant="ghost"
@@ -143,16 +175,16 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
               Pro
             </span>
           </h1>
-          <p className="hidden truncate text-xs text-muted sm:block">
-            Design:{" "}
-            <span className="font-semibold text-foreground">
-              {currentDesignName || "Untitled"}
-            </span>
+          <p className="truncate text-xs text-muted">
+            <span className="font-semibold text-foreground">{projectLabel}</span>
+            {" · "}
+            <span className="font-semibold text-foreground">{designLabel}</span>
+            {unsaved ? <span className="text-warn"> · Unsaved</span> : null}
           </p>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto sm:gap-2">
         <Button
           type="button"
           size="lg"
@@ -284,12 +316,44 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           }}
         />
         <Button
+          type="button"
           variant="secondary"
-          size="icon-sm"
-          onClick={() => setDesignsOpen(true)}
-          aria-label="Saved designs"
+          size="lg"
+          className="shrink-0 px-2.5"
+          onClick={saveNow}
+          aria-label="Save"
+          title="Save this design"
         >
-          <FolderOpen className="size-3.5" />
+          <Save className="size-4" />
+          <span className="hidden md:inline">Save</span>
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="shrink-0 px-2.5"
+          onClick={() => {
+            setSaveAs(true);
+            setDesignsOpen(true);
+          }}
+          aria-label="Save as"
+          title="Save as a new design"
+        >
+          <FilePlus2 className="size-4" />
+          <span className="hidden lg:inline">Save as</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="lg"
+          className="shrink-0 px-2.5"
+          onClick={() => {
+            setSaveAs(false);
+            setDesignsOpen(true);
+          }}
+          aria-label="Projects"
+          title="Projects"
+        >
+          <FolderOpen className="size-4" />
         </Button>
         <Button
           variant="secondary"
@@ -349,7 +413,14 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           <span className="hidden sm:inline">Print</span>
         </Button>
       </div>
-      <DesignManager open={designsOpen} onOpenChange={setDesignsOpen} />
+      <ProjectsPanel
+        open={designsOpen}
+        saveAs={saveAs}
+        onOpenChange={(next) => {
+          setDesignsOpen(next);
+          if (!next) setSaveAs(false);
+        }}
+      />
     </header>
   );
 }

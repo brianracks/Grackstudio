@@ -117,34 +117,38 @@ export function Studio() {
   useEffect(() => {
     void Promise.resolve(useRackStore.persist.rehydrate()).then(() => {
       try {
-        if (typeof localStorage === "undefined") return;
-        const v2 = localStorage.getItem("rackcraft-pro-v2");
-        const v1 = localStorage.getItem("rackcraft-pro-v1");
-        if (v2 || !v1) return;
-        const parsed = JSON.parse(v1) as {
-          state?: {
-            groups?: unknown;
-            facility?: unknown;
-            activeGroupId?: string;
-            showPallets?: boolean;
-            showDimensions?: boolean;
-            showLabels?: boolean;
-          };
-        };
-        const state = parsed.state;
-        if (!state?.groups || !Array.isArray(state.groups)) return;
-        useRackStore.getState().applySnapshot({
-          groups: state.groups as ConfigGroup[],
-          facility: (state.facility as Facility) ?? useRackStore.getState().facility,
-          safetyElements: [],
-          activeGroupId: state.activeGroupId ?? "G1",
-          showPallets: state.showPallets,
-          showDimensions: state.showDimensions,
-          showLabels: state.showLabels,
-        });
+        if (typeof localStorage !== "undefined") {
+          const v2 = localStorage.getItem("rackcraft-pro-v2");
+          const v1 = localStorage.getItem("rackcraft-pro-v1");
+          if (!v2 && v1) {
+            const parsed = JSON.parse(v1) as {
+              state?: {
+                groups?: unknown;
+                facility?: unknown;
+                activeGroupId?: string;
+                showPallets?: boolean;
+                showDimensions?: boolean;
+                showLabels?: boolean;
+              };
+            };
+            const state = parsed.state;
+            if (state?.groups && Array.isArray(state.groups)) {
+              useRackStore.getState().applySnapshot({
+                groups: state.groups as ConfigGroup[],
+                facility: (state.facility as Facility) ?? useRackStore.getState().facility,
+                safetyElements: [],
+                activeGroupId: state.activeGroupId ?? "G1",
+                showPallets: state.showPallets,
+                showDimensions: state.showDimensions,
+                showLabels: state.showLabels,
+              });
+            }
+          }
+        }
       } catch {
         /* ignore legacy import */
       }
+      useRackStore.getState().establishBaseline();
     });
   }, []);
 
