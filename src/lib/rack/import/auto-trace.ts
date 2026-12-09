@@ -23,10 +23,10 @@ export function traceRasterPlan(
 ): RasterTrace | null {
   const lines = detectPlanLines(width, height, rgba);
   if (lines.length === 0) return null;
-  const paths: SrcPath[] = lines.map((points, index) => ({
+  const paths: SrcPath[] = lines.map((points) => ({
     layer: "WALL",
     points: points.map((point) => ({ x: point.x * toSource, y: point.y * toSource })),
-    closed: index === 0 && points.length >= 4,
+    closed: points.length >= 4,
   }));
   const scaledTexts = texts.map((text) => ({
     ...text,
@@ -41,8 +41,6 @@ export function traceRasterPlan(
     scaledTexts,
   );
   const feetPerUnit = feetPerPixel != null ? feetPerPixel / toSource : 0;
-  const closed = paths.filter((path) => path.closed).length;
-  const open = paths.length - closed;
   return {
     paths,
     feetPerUnit,
@@ -51,10 +49,10 @@ export function traceRasterPlan(
     warnings:
       feetPerUnit > 0
         ? [
-            `Traced ${closed + open} wall${closed + open === 1 ? "" : "s"} and set the scale from the measurements on the plan.`,
+            "Traced the building outline and set the scale from the measurements on the plan.",
           ]
         : [
-            `Traced ${closed + open} wall${closed + open === 1 ? "" : "s"}, but no measurement text matched a line. Set the scale from two points.`,
+            "Traced the building outline, but no measurement text matched it. Set the scale from two points.",
           ],
   };
 }
