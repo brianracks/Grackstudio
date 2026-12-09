@@ -1,3 +1,4 @@
+import { simplifyPerimeter } from "./perimeter.ts";
 import type { SrcPoint } from "./types.ts";
 
 /**
@@ -58,15 +59,9 @@ export function suggestOutline(
   ];
 }
 
-interface InkRun {
-  fixed: number;
-  start: number;
-  end: number;
-}
-
 /**
- * Long straight ink runs, as wall paths in pixel space.
- * A clear outer rectangle is one closed wall. Extra runs stay open walls.
+ * The closed outer wall of a scanned plan, in pixel space.
+ * Interior lines, racks, and a border drawn around the sheet are ignored.
  */
 export interface GuideSegment {
   a: SrcPoint;
@@ -118,51 +113,249 @@ export function detectPlanLines(
     gray[i] = flat[offset] * 0.3 + flat[offset + 1] * 0.59 + flat[offset + 2] * 0.11;
   }
   const dark = inkMask(gray, width, height);
-  const minSide = Math.min(width, height);
-  const minRun = Math.max(10, Math.round(minSide * 0.05));
-  const thickness = Math.max(4, Math.round(minSide * 0.02));
-  const horizontal = joinGaps(clusterRuns(scanRuns(dark, width, height, true), thickness), Math.round(width * 0.03));
-  const vertical = joinGaps(clusterRuns(scanRuns(dark, width, height, false), thickness), Math.round(height * 0.03));
-  const longH = snapRunEnds(
-    horizontal.filter((run) => run.end - run.start >= minRun),
-    vertical,
-    thickness,
-  );
-  const longV = snapRunEnds(
-    vertical.filter((run) => run.end - run.start >= minRun),
-    horizontal,
-    thickness,
-  );
-  const paths: SrcPoint[][] = [];
-  if (longH.length >= 2 && longV.length >= 2) {
-    const top = Math.min(...longH.map((run) => run.fixed));
-    const bottom = Math.max(...longH.map((run) => run.fixed));
-    const left = Math.min(...longV.map((run) => run.fixed));
-    const right = Math.max(...longV.map((run) => run.fixed));
-    if (right - left >= minRun && bottom - top >= minRun) {
-      paths.push([
-        { x: left, y: top },
-        { x: right, y: top },
-        { x: right, y: bottom },
-        { x: left, y: bottom },
-      ]);
+  const radius = Math.max(1, Math.round(Math.min(width, height) * 0.012));
+  const closed = closeMask(dark, width, height, radius);
+  const outline = buildingOutline(closed, width, height);
+  return outline ? [outline] : [];
+}
+
+/** Seal small gaps in the ink, then keep the outline of the largest enclosed building. */
+function buildingOutline(ink: Uint8Array, width: number, height: number): SrcPoint[] | null {
+  const first = outlineOfMask(ink, width, height);
+  if (!first) return null;
+  if (!hugsImageEdge(first, width, height)) return simplifyPerimeter(first, 1.25);
+  const peeled = peelEdgeBand(ink, width, height, Math.max(2, Math.round(Math.min(width, height) * 0.04)));
+  const second = outlineOfMask(peeled, width, height);
+  if (second && polygonPixelArea(second) > polygonPixelArea(first) * 0.08 && !hugsImageEdge(second, width, height)) {
+    return simplifyPerimeter(second, 1.25);
+  }
+  return simplifyPerimeter(first, 1.25);
+}
+
+function outlineOfMask(ink: Uint8Array, width: number, height: number): SrcPoint[] | null {
+  const exterior = floodExterior(ink, width, height);
+  const solid = new Uint8Array(width * height);
+  let enclosed = 0;
+  for (let i = 0; i < solid.length; i++) {
+    if (exterior[i]) continue;
+    solid[i] = 1;
+    if (!ink[i]) enclosed += 1;
+  }
+  const minRoom = Math.max(16, Math.round(width * height * 0.01));
+  if (enclosed < minRoom) return null;
+  // Opening drops dimension lines and other hairs stuck to the outside of the building.
+  const component = largestComponent(openMask(solid, width, height, 1), width, height);
+  if (!component) return null;
+  return traceComponent(component, width, height);
+}
+
+function hugsImageEdge(points: SrcPoint[], width: number, height: number): boolean {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  const marginX = width * 0.05;
+  const marginY = height * 0.05;
+  return minX <= marginX && minY <= marginY && maxX >= width - 1 - marginX && maxY >= height - 1 - marginY;
+}
+
+function polygonPixelArea(points: SrcPoint[]): number {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const next = points[(i + 1) % points.length];
+    sum += points[i].x * next.y - next.x * points[i].y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function peelEdgeBand(ink: Uint8Array, width: number, height: number, band: number): Uint8Array {
+  const next = ink.slice();
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x < band || y < band || x >= width - band || y >= height - band) next[y * width + x] = 0;
     }
   }
-  for (const run of longH) {
-    if (onHorizontalBorder(run, paths[0], thickness)) continue;
-    paths.push([
-      { x: run.start, y: run.fixed },
-      { x: run.end, y: run.fixed },
-    ]);
+  return next;
+}
+
+function closeMask(ink: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  return erodeMask(dilateMask(ink, width, height, radius), width, height, radius);
+}
+
+function openMask(ink: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  return dilateMask(erodeMask(ink, width, height, radius), width, height, radius);
+}
+
+function dilateMask(ink: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const next = new Uint8Array(ink.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let on = 0;
+      for (let dy = -radius; dy <= radius && !on; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= height) continue;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= width) continue;
+          if (ink[yy * width + xx]) {
+            on = 1;
+            break;
+          }
+        }
+      }
+      next[y * width + x] = on;
+    }
   }
-  for (const run of longV) {
-    if (onVerticalBorder(run, paths[0], thickness)) continue;
-    paths.push([
-      { x: run.fixed, y: run.start },
-      { x: run.fixed, y: run.end },
-    ]);
+  return next;
+}
+
+function erodeMask(ink: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const next = new Uint8Array(ink.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let on = 1;
+      for (let dy = -radius; dy <= radius && on; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= height) {
+          on = 0;
+          break;
+        }
+        for (let dx = -radius; dx <= radius; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= width || !ink[yy * width + xx]) {
+            on = 0;
+            break;
+          }
+        }
+      }
+      next[y * width + x] = on;
+    }
   }
-  return paths;
+  return next;
+}
+
+function floodExterior(ink: Uint8Array, width: number, height: number): Uint8Array {
+  const exterior = new Uint8Array(width * height);
+  const queue: number[] = [];
+  const push = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return;
+    const index = y * width + x;
+    if (ink[index] || exterior[index]) return;
+    exterior[index] = 1;
+    queue.push(index);
+  };
+  for (let x = 0; x < width; x++) {
+    push(x, 0);
+    push(x, height - 1);
+  }
+  for (let y = 0; y < height; y++) {
+    push(0, y);
+    push(width - 1, y);
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const index = queue[head];
+    const x = index % width;
+    const y = (index - x) / width;
+    push(x + 1, y);
+    push(x - 1, y);
+    push(x, y + 1);
+    push(x, y - 1);
+  }
+  return exterior;
+}
+
+function largestComponent(solid: Uint8Array, width: number, height: number): Uint8Array | null {
+  const seen = new Uint8Array(solid.length);
+  let best: Uint8Array | null = null;
+  let bestCount = 0;
+  const queue: number[] = [];
+  for (let start = 0; start < solid.length; start++) {
+    if (!solid[start] || seen[start]) continue;
+    const component = new Uint8Array(solid.length);
+    let count = 0;
+    queue.length = 0;
+    queue.push(start);
+    seen[start] = 1;
+    for (let head = 0; head < queue.length; head++) {
+      const index = queue[head];
+      component[index] = 1;
+      count += 1;
+      const x = index % width;
+      const y = (index - x) / width;
+      const neighbors = [index + 1, index - 1, index + width, index - width];
+      for (const next of neighbors) {
+        if (next < 0 || next >= solid.length || seen[next] || !solid[next]) continue;
+        const nx = next % width;
+        const ny = (next - nx) / width;
+        if (Math.abs(nx - x) + Math.abs(ny - y) !== 1) continue;
+        seen[next] = 1;
+        queue.push(next);
+      }
+    }
+    if (count > bestCount) {
+      bestCount = count;
+      best = component;
+    }
+  }
+  return best;
+}
+
+const MOORE: Array<[number, number]> = [
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+];
+
+function traceComponent(component: Uint8Array, width: number, height: number): SrcPoint[] | null {
+  let start = -1;
+  for (let i = 0; i < component.length; i++) {
+    if (!component[i]) continue;
+    const x = i % width;
+    const y = (i - x) / width;
+    if (x === 0 || !component[i - 1]) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+  const sx = start % width;
+  const sy = (start - sx) / width;
+  const points: SrcPoint[] = [];
+  let x = sx;
+  let y = sy;
+  let dir = 0;
+  const limit = width * height;
+  for (let step = 0; step < limit; step++) {
+    if (points.length === 0 || points[points.length - 1].x !== x || points[points.length - 1].y !== y) {
+      points.push({ x, y });
+    }
+    let moved = false;
+    for (let turn = 0; turn < 8; turn++) {
+      const look = (dir + 6 + turn) % 8;
+      const nx = x + MOORE[look][0];
+      const ny = y + MOORE[look][1];
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height || !component[ny * width + nx]) continue;
+      x = nx;
+      y = ny;
+      dir = look;
+      moved = true;
+      break;
+    }
+    if (!moved) break;
+    if (x === sx && y === sy && points.length > 4) break;
+  }
+  return points.length >= 4 ? points : null;
 }
 
 function inkMask(gray: Float32Array, width: number, height: number): Uint8Array {
@@ -195,96 +388,6 @@ function inkMask(gray: Float32Array, width: number, height: number): Uint8Array 
     }
   }
   return dark;
-}
-
-function onHorizontalBorder(run: InkRun, outline: SrcPoint[] | undefined, tolerance: number): boolean {
-  if (!outline) return false;
-  return Math.abs(run.fixed - outline[0].y) <= tolerance || Math.abs(run.fixed - outline[2].y) <= tolerance;
-}
-
-function onVerticalBorder(run: InkRun, outline: SrcPoint[] | undefined, tolerance: number): boolean {
-  if (!outline) return false;
-  return Math.abs(run.fixed - outline[0].x) <= tolerance || Math.abs(run.fixed - outline[1].x) <= tolerance;
-}
-
-function snapRunEnds(runs: InkRun[], crossing: InkRun[], tolerance: number): InkRun[] {
-  return runs.map((run) => {
-    let start = run.start;
-    let end = run.end;
-    for (const other of crossing) {
-      if (Math.abs(other.fixed - start) <= tolerance) start = other.fixed;
-      if (Math.abs(other.fixed - end) <= tolerance) end = other.fixed;
-    }
-    return { ...run, start, end };
-  });
-}
-
-function joinGaps(runs: InkRun[], maxGap: number): InkRun[] {
-  const sorted = [...runs].sort((a, b) => a.fixed - b.fixed || a.start - b.start);
-  const joined: InkRun[] = [];
-  for (const run of sorted) {
-    const prev = joined[joined.length - 1];
-    if (
-      prev &&
-      Math.abs(prev.fixed - run.fixed) <= 2 &&
-      run.start <= prev.end + maxGap &&
-      run.end >= prev.start
-    ) {
-      prev.end = Math.max(prev.end, run.end);
-      prev.start = Math.min(prev.start, run.start);
-      prev.fixed = Math.round((prev.fixed + run.fixed) / 2);
-    } else {
-      joined.push({ ...run });
-    }
-  }
-  return joined;
-}
-
-function scanRuns(dark: Uint8Array, width: number, height: number, horizontal: boolean): InkRun[] {
-  const runs: InkRun[] = [];
-  const outer = horizontal ? height : width;
-  const inner = horizontal ? width : height;
-  for (let fixed = 0; fixed < outer; fixed++) {
-    let start = -1;
-    for (let moving = 0; moving <= inner; moving++) {
-      const x = horizontal ? moving : fixed;
-      const y = horizontal ? fixed : moving;
-      const on = moving < inner && dark[y * width + x] === 1;
-      if (on && start < 0) start = moving;
-      if (!on && start >= 0) {
-        if (moving - start >= 4) runs.push({ fixed, start, end: moving - 1 });
-        start = -1;
-      }
-    }
-  }
-  return runs;
-}
-
-function clusterRuns(runs: InkRun[], gap: number): InkRun[] {
-  const sorted = [...runs].sort((a, b) => a.fixed - b.fixed || a.start - b.start);
-  const clusters: InkRun[][] = [];
-  for (const run of sorted) {
-    const cluster = clusters.find((group) => {
-      const last = group[group.length - 1];
-      return Math.abs(run.fixed - last.fixed) <= gap && run.start <= last.end + gap && run.end >= last.start - gap;
-    });
-    if (cluster) cluster.push(run);
-    else clusters.push([run]);
-  }
-  return clusters
-    .map((group) => {
-      const start = Math.min(...group.map((run) => run.start));
-      const end = Math.max(...group.map((run) => run.end));
-      const spread = Math.max(...group.map((run) => run.fixed)) - Math.min(...group.map((run) => run.fixed));
-      return {
-        fixed: Math.round(group.reduce((sum, run) => sum + run.fixed, 0) / group.length),
-        start,
-        end,
-        spread,
-      };
-    })
-    .filter((run) => run.spread <= Math.max(gap, (run.end - run.start) * 0.35))
-    .map(({ fixed, start, end }) => ({ fixed, start, end }));
 }
 
 function topPeaks(score: Float32Array, gap: number): number[] {

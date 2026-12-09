@@ -17,6 +17,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const addGroup = useRackStore((s) => s.addGroup);
   const toggleVisibility = useRackStore((s) => s.toggleVisibility);
   const resetDemo = useRackStore((s) => s.resetDemo);
+  const startNewLayout = useRackStore((s) => s.startNewLayout);
   const undo = useRackStore((s) => s.undo);
   const redo = useRackStore((s) => s.redo);
   const canUndo = useRackStore((s) => s.undoStack.length > 0);
@@ -30,6 +31,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const unsaved = useRackStore((s) => s.isWorkingDirty());
   const active = useActiveGroup();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmNew, setConfirmNew] = useState(false);
   const [designsOpen, setDesignsOpen] = useState(false);
   const [saveAs, setSaveAs] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -179,8 +181,11 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           size="lg"
           className="px-2.5 sm:px-3"
           onClick={() => {
-            if (!window.confirm("Start a new layout? This clears your current design.")) return;
-            resetDemo();
+            if (unsaved) {
+              setConfirmNew(true);
+              return;
+            }
+            startNewLayout();
             toast.success("New layout started");
           }}
         >
@@ -392,6 +397,45 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           if (!next) setSaveAs(false);
         }}
       />
+      {confirmNew ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-layout-title"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 shadow-2xl">
+            <h2 id="new-layout-title" className="text-base font-semibold">
+              Start a new layout?
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              This clears the floor plan you are working on, including the uploaded drawing. Saved
+              projects stay in the project log.
+            </p>
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse">
+              <Button
+                type="button"
+                className="h-11"
+                onClick={() => {
+                  setConfirmNew(false);
+                  startNewLayout();
+                  toast.success("New layout started");
+                }}
+              >
+                Start new layout
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-11"
+                onClick={() => setConfirmNew(false)}
+              >
+                Keep this layout
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </header>
   );
 }

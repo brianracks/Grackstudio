@@ -73,11 +73,19 @@ type ReviewState = DrawingReview | ProjectReview;
 
 export function ImportFloorPlan() {
   const fileRef = useRef<HTMLInputElement>(null);
+  const importEpoch = useRackStore((s) => s.importEpoch);
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [mode, setMode] = useState<"replace" | "add">("replace");
   const [documents, setDocuments] = useState<SpecDocument[]>([]);
+
+  useEffect(() => {
+    setReview(null);
+    setDocuments([]);
+    setOpen(false);
+    setMode("replace");
+  }, [importEpoch]);
 
   async function onFile(file: File | undefined) {
     if (!file) return;

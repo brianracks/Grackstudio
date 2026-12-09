@@ -1,17 +1,15 @@
 import {
-  chainSegments,
   clusterRackRows,
   dedupePoints,
   dist,
   dropCollinearVertices,
   fitRackRectangle,
-  mergeCollinear,
-  pairDoubleWalls,
   polygonArea,
   type RackRowDraft,
   type Segment,
 } from "./geometry.ts";
 import { lockMeasuredWalls } from "./measure.ts";
+import { outerPerimeter } from "./perimeter.ts";
 import { mergeSpecs, parseRackSpec, specHasDetail } from "./specs.ts";
 import type {
   DrawingSource,
@@ -42,13 +40,6 @@ function scalePoint(point: SrcPoint, factor: number): SrcPoint {
 
 function unscalePoint(point: SrcPoint, factor: number): SrcPoint {
   return { x: point.x / factor, y: point.y / factor };
-}
-
-function pathLength(points: SrcPoint[], closed: boolean): number {
-  let total = 0;
-  for (let i = 1; i < points.length; i++) total += dist(points[i - 1], points[i]);
-  if (closed && points.length > 2) total += dist(points[points.length - 1], points[0]);
-  return total;
 }
 
 function edgeLengths(points: SrcPoint[], closed: boolean, feetPerUnit: number): number[] {
@@ -144,68 +135,39 @@ function buildWalls(
   feetPerUnit: number,
   inchesPerUnit: number,
 ): InterpretedWall[] {
-  const closed = paths.filter((path) => path.source.closed && path.points.length >= 3);
-  const openSegments: Segment[] = [];
+  const segments: Segment[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   for (const path of paths) {
-    if (path.source.closed && path.points.length >= 3) continue;
-    for (let i = 1; i < path.points.length; i++) {
-      if (dist(path.points[i - 1], path.points[i]) < 1) continue;
-      openSegments.push({ a: path.points[i - 1], b: path.points[i] });
+    const count = path.source.closed && path.points.length >= 3 ? path.points.length : path.points.length - 1;
+    for (let i = 0; i < count; i++) {
+      const a = path.points[i];
+      const b = path.points[(i + 1) % path.points.length];
+      if (dist(a, b) < 1) continue;
+      segments.push({ a, b });
+      for (const point of [a, b]) {
+        minX = Math.min(minX, point.x);
+        minY = Math.min(minY, point.y);
+        maxX = Math.max(maxX, point.x);
+        maxY = Math.max(maxY, point.y);
+      }
     }
   }
-  const merged = mergeCollinear(openSegments, 0.75);
-  const paired = pairDoubleWalls(merged, 3, 18);
-  const chained = chainSegments([...paired.centerlines, ...paired.leftovers], 0.75);
-
-  const closedWalls = closed
-    .map((path) => ({
-      points: dropCollinearVertices(path.points, 0.75),
-      closed: true,
-    }))
-    .filter((path) => polygonArea(path.points) > 4);
-  chained.forEach((chain) => {
-    const points = dedupePoints(chain.points, 0.5);
-    if (pathLength(points, chain.closed) < 6) return;
-    if (chain.closed && points.length >= 3) {
-      closedWalls.push({ points: dropCollinearVertices(points, 0.75), closed: true });
-    }
-  });
-
-  let exteriorIndex = -1;
-  let exteriorArea = 0;
-  closedWalls.forEach((wall, index) => {
-    const area = polygonArea(wall.points);
-    if (area > exteriorArea) {
-      exteriorArea = area;
-      exteriorIndex = index;
-    }
-  });
-
-  const walls: InterpretedWall[] = [];
-  closedWalls.forEach((wall, index) => {
-    const sourcePoints = wall.points.map((point) => unscalePoint(point, inchesPerUnit));
-    walls.push({
-      id: `wall-${walls.length + 1}`,
-      role: index === exteriorIndex ? "exterior" : "interior",
+  const span = Math.max(maxX - minX, maxY - minY, 1);
+  const loop = outerPerimeter(segments, Math.max(0.75, span * 0.002));
+  if (!loop || loop.length < 3 || polygonArea(loop) < 4) return [];
+  const sourcePoints = loop.map((point) => unscalePoint(point, inchesPerUnit));
+  return [
+    {
+      id: "wall-1",
+      role: "exterior",
       points: sourcePoints,
       closed: true,
       lengthsFt: edgeLengths(sourcePoints, true, feetPerUnit),
-    });
-  });
-  for (const chain of chained) {
-    if (chain.closed) continue;
-    const points = dedupePoints(chain.points, 0.5);
-    if (pathLength(points, false) < 6) continue;
-    const sourcePoints = points.map((point) => unscalePoint(point, inchesPerUnit));
-    walls.push({
-      id: `wall-${walls.length + 1}`,
-      role: "interior",
-      points: sourcePoints,
-      closed: false,
-      lengthsFt: edgeLengths(sourcePoints, false, feetPerUnit),
-    });
-  }
-  return walls;
+    },
+  ];
 }
 
 function buildRacks(

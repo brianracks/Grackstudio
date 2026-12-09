@@ -132,7 +132,7 @@ describe("automatic wall measurements", () => {
     near(locked.walls[0].points[1].x, 100);
   });
 
-  it("finds the rectangle and an interior wall in a scan", () => {
+  it("traces only the outer rectangle, not the interior wall", () => {
     const width = 100;
     const height = 80;
     const rgba = new Uint8ClampedArray(width * height * 4);
@@ -154,8 +154,12 @@ describe("automatic wall measurements", () => {
       paint(70, y);
     }
     const lines = detectPlanLines(width, height, rgba);
-    assert.ok(lines.some((path) => path.length >= 4));
-    assert.ok(lines.some((path) => path.length === 2 && path.every((point) => point.y === 32)));
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].length >= 4);
+    const ys = lines[0].map((point) => point.y);
+    assert.ok(Math.min(...ys) < 20);
+    assert.ok(Math.max(...ys) > 40);
+    assert.ok(lines[0].every((point) => Math.abs(point.y - 32) > 4 || point.x < 16 || point.x > 64));
   });
 });
 
@@ -191,9 +195,7 @@ describe("png floor plan files", () => {
         for (let x = 10; x <= 100; x++) paint(x, y, [0, 0, 0, 255]);
       }
     });
-    const thickLines = detectPlanLines(120, 90, thick).filter((path) => path.length === 2);
-    assert.equal(thickLines.length, 1);
-    near(thickLines[0][0].y, 26, 3);
+    assert.equal(detectPlanLines(120, 90, thick).length, 0);
 
     const gray = scene(120, 90, (paint, fill) => {
       fill([188, 188, 188, 255]);

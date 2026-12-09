@@ -278,16 +278,11 @@ function assertWallsAndRacks(plan: InterpretedPlan) {
   near(plan.widthFt, 100, 0.2);
   near(plan.lengthFt, 80, 0.2);
   const exterior = plan.walls.filter((wall) => wall.role === "exterior");
+  assert.equal(plan.walls.length, 1);
   assert.equal(exterior.length, 1);
-  const lengths = exterior[0].lengthsFt.map((length) => Math.round(length));
-  assert.deepEqual(lengths, [100, 80, 100, 80]);
-  const interior = plan.walls.filter((wall) => wall.role === "interior");
-  assert.equal(interior.length, 1);
-  near(
-    interior[0].lengthsFt.reduce((sum, length) => sum + length, 0),
-    40,
-    0.2,
-  );
+  assert.equal(exterior[0].closed, true);
+  const lengths = exterior[0].lengthsFt.map((length) => Math.round(length)).sort((a, b) => a - b);
+  assert.deepEqual(lengths, [80, 80, 100, 100]);
   assert.equal(plan.racks.length, 2);
   const byBeam = new Map(plan.racks.map((rack) => [rack.beamLengthIn, rack]));
   const wide = byBeam.get(96);
