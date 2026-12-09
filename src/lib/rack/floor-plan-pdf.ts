@@ -2,8 +2,16 @@ import { jsPDF } from "jspdf";
 import { FEATURE_TITLES, featureBodyCorners, featureClearanceCorners } from "./building-features.ts";
 import { rowFootprint } from "./geometry.ts";
 import { guardRailPath } from "./guard-rail.ts";
+import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
 import { formatPlanLength, outwardPlanNormal, planCentroid, readableSegmentAngle } from "./plan-draw.ts";
-import type { BuildingFeature, ConfigGroup, Facility, PlanPoint, SafetyElement } from "./types.ts";
+import type {
+  BuildingFeature,
+  ConfigGroup,
+  Facility,
+  ManualBomLine,
+  PlanPoint,
+  SafetyElement,
+} from "./types.ts";
 
 const PAGE_W = 792;
 const PAGE_H = 612;
@@ -18,6 +26,7 @@ export interface FloorPlanPdfInput {
   groups: ConfigGroup[];
   safety: SafetyElement[];
   features: BuildingFeature[];
+  manualBomLines?: ManualBomLine[];
 }
 
 export function floorPlanPdfFilename(name: string, date: Date): string {
@@ -84,6 +93,18 @@ type Rgb = [number, number, number];
 
 export function buildFloorPlanPdf(input: FloorPlanPdfInput): jsPDF {
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "letter", compress: false });
+  doc.setProperties({
+    title: input.name.trim() || "Floor plan",
+    creator: "RackCraft Pro",
+    keywords: encodeLayoutKeyword({
+      version: 2,
+      facility: input.facility,
+      groups: input.groups,
+      safetyElements: input.safety,
+      buildingFeatures: input.features,
+      manualBomLines: input.manualBomLines ?? [],
+    }),
+  });
   const frame = { x: MARGIN, y: MARGIN, w: PAGE_W - MARGIN * 2, h: PAGE_H - MARGIN * 2 - BAND_H };
   const { facility } = input;
   const { scale, toPage } = fitPlan(facility.widthFt, facility.lengthFt, frame);
