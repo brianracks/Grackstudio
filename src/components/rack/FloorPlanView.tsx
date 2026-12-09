@@ -18,9 +18,9 @@ import {
 import {
   floorPlanPointerAction,
   isItemSelected,
-  itemsInLasso,
+  itemsInBox,
   mergeFloorPlanSelection,
-} from "@/lib/rack/lasso";
+} from "@/lib/rack/plan-select";
 import { GuardRailFields } from "@/components/rack/GuardRailFields";
 import { calculateCapacity } from "@/lib/rack/geometry";
 import { normalizeRailLength, normalizeSectionCount } from "@/lib/rack/guard-rail";
@@ -57,11 +57,10 @@ export function FloorPlanView() {
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const marqueeRef = useRef<MarqueeRect | null>(null);
-  const lassoRef = useRef<Array<{ x: number; y: number }> | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; zoom: number; panX: number; panY: number } | null>(null);
   const dragRef = useRef<{
-    kind: "marquee" | "group" | "pan" | "lasso";
+    kind: "marquee" | "group" | "pan" | "box";
     pointerId: number;
     additive: boolean;
     clickClears: boolean;
@@ -139,7 +138,6 @@ export function FloorPlanView() {
       panX: panRef.current.x,
       panY: panRef.current.y,
       marquee: marqueeRef.current,
-      lasso: lassoRef.current,
       outline: state.facility.outline,
       interiorWalls: state.facility.interiorWalls ?? [],
       selectedWallId: null,
@@ -346,7 +344,7 @@ export function FloorPlanView() {
   function syncCursor(
     pointerType: string,
     pos: { x: number; y: number } | null,
-    dragging: "pan" | "lasso" | "marquee" | "group" | null,
+    dragging: "pan" | "box" | "marquee" | "group" | null,
   ) {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -358,7 +356,7 @@ export function FloorPlanView() {
       canvas.style.cursor = "grabbing";
       return;
     }
-    if (dragging === "lasso" || dragging === "marquee") {
+    if (dragging === "box" || dragging === "marquee") {
       canvas.style.cursor = "crosshair";
       return;
     }
@@ -454,15 +452,15 @@ export function FloorPlanView() {
         drawing: false,
         activePointers: pointersRef.current.size,
       });
-      if (action !== "lasso") return;
+      if (action !== "box") return;
       const pos = pointerPos(e);
       const view = viewRef.current;
       const ft = view ? canvasToFeet(pos.x, pos.y, view) : { xFt: 0, yFt: 0 };
-      lassoRef.current = [pos];
+      marqueeRef.current = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
       dragRef.current = {
-        kind: "lasso",
+        kind: "box",
         pointerId: e.pointerId,
-        additive: e.shiftKey,
+        additive: e.shiftKey || e.ctrlKey || e.metaKey,
         clickClears: false,
         mouseFtX: ft.xFt,
         mouseFtY: ft.yFt,
@@ -510,7 +508,6 @@ export function FloorPlanView() {
       };
       dragRef.current = null;
       marqueeRef.current = null;
-      lassoRef.current = null;
       return;
     }
 
@@ -574,17 +571,6 @@ export function FloorPlanView() {
       pointersRef.current.set(e.pointerId, pos);
     }
 
-    const drag = dragRef.current;
-    if (drag?.kind === "lasso" && drag.pointerId === e.pointerId) {
-      const path = lassoRef.current ?? [];
-      const last = path[path.length - 1];
-      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 2) {
-        lassoRef.current = [...path, pos];
-        redraw();
-      }
-      return;
-    }
-
     if (drawRef.current && pointersRef.current.size < 2) {
       const viewNow = viewRef.current;
       if (!viewNow) return;
@@ -602,6 +588,7 @@ export function FloorPlanView() {
       return;
     }
 
+    const drag = dragRef.current;
     const view = viewRef.current;
     if (!drag || drag.pointerId !== e.pointerId || !view) {
       if (!drag) syncCursor(e.pointerType, pos, null);
@@ -617,7 +604,7 @@ export function FloorPlanView() {
       return;
     }
 
-    if (drag.kind === "marquee") {
+    if (drag.kind === "marquee" || drag.kind === "box") {
       marqueeRef.current = { x1: drag.startPxX, y1: drag.startPxY, x2: pos.x, y2: pos.y };
       redraw();
       return;
@@ -667,23 +654,20 @@ export function FloorPlanView() {
       }
     }
 
-    if (drag.kind === "lasso" && lassoRef.current && view) {
-      const path = lassoRef.current;
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const point of path) {
-        minX = Math.min(minX, point.x);
-        minY = Math.min(minY, point.y);
-        maxX = Math.max(maxX, point.x);
-        maxY = Math.max(maxY, point.y);
-      }
-      const far = maxX - minX > 6 || maxY - minY > 6;
-      if (far && path.length >= 3) {
+    if (drag.kind === "box" && marqueeRef.current && view) {
+      const box = marqueeRef.current;
+      const far = Math.abs(box.x2 - box.x1) > 4 || Math.abs(box.y2 - box.y1) > 4;
+      if (far) {
+        const a = canvasToFeet(box.x1, box.y1, view);
+        const b = canvasToFeet(box.x2, box.y2, view);
         const state = useRackStore.getState();
-        const hits = itemsInLasso(
-          path.map((point) => canvasToFeet(point.x, point.y, view)),
+        const hits = itemsInBox(
+          {
+            minX: Math.min(a.xFt, b.xFt),
+            minY: Math.min(a.yFt, b.yFt),
+            maxX: Math.max(a.xFt, b.xFt),
+            maxY: Math.max(a.yFt, b.yFt),
+          },
           state.groups,
           state.safetyElements,
           state.buildingFeatures,
@@ -700,7 +684,6 @@ export function FloorPlanView() {
 
     if (drag.kind === "group") useRackStore.getState().endDragHistory();
     marqueeRef.current = null;
-    lassoRef.current = null;
     dragRef.current = null;
     syncCursor(e.pointerType, pos, null);
     redraw();
@@ -1017,7 +1000,7 @@ export function FloorPlanView() {
           {capacity.visibleTotal.toLocaleString()} positions
         </div>
         <div className="pointer-events-none absolute top-3 left-3 hidden max-w-[min(100%-6rem,28rem)] rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[10px] text-muted shadow-lg sm:block">
-          Left-drag empty space to pan · right-drag to lasso-select · Shift+right-drag adds ·
+          Left-drag empty space to pan · right-drag to box select · Shift or Ctrl+right-drag adds ·
           drag a selected item to move the group · scroll to zoom
         </div>
         {drawSession ? null : (

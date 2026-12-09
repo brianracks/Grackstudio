@@ -7,7 +7,7 @@ import { evenBeamHeight } from "./beam-height";
 import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
-import { sameFloorPlanItem } from "./lasso";
+import { sameFloorPlanItem } from "./plan-select";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { designFingerprint, findDesign, freshDesignSnapshot, loadProjectLibrary, migrateRackPersistState } from "./projects";

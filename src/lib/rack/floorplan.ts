@@ -9,7 +9,7 @@ import {
 } from "./building-features";
 import { getRowMultiplicity, rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
-import { isItemSelected } from "./lasso";
+import { isItemSelected } from "./plan-select";
 import {
   formatPlanLength,
   outwardPlanNormal,
@@ -42,11 +42,6 @@ export interface MarqueeRect {
   y1: number;
   x2: number;
   y2: number;
-}
-
-export interface LassoPath {
-  x: number;
-  y: number;
 }
 
 export interface FacilityItemBounds {
@@ -741,7 +736,6 @@ export function drawFloorPlan(
     panX?: number;
     panY?: number;
     marquee?: MarqueeRect | null;
-    lasso?: LassoPath[] | null;
     outline?: PlanPoint[] | null;
     interiorWalls?: InteriorWall[];
     selectedWallId?: string | null;
@@ -772,7 +766,6 @@ export function drawFloorPlan(
     panX = 0,
     panY = 0,
     marquee = null,
-    lasso = null,
     outline = null,
     interiorWalls = [],
     selectedWallId = null,
@@ -1021,21 +1014,6 @@ export function drawFloorPlan(
     ctx.setLineDash([5, 3]);
     ctx.fillRect(mx1, my1, mx2 - mx1, my2 - my1);
     ctx.strokeRect(mx1, my1, mx2 - mx1, my2 - my1);
-    ctx.restore();
-  }
-
-  if (lasso && lasso.length > 1) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(lasso[0].x, lasso[0].y);
-    for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y);
-    ctx.closePath();
-    ctx.fillStyle = "rgba(45, 138, 78, 0.16)";
-    ctx.fill("evenodd");
-    ctx.strokeStyle = "#2d8a4e";
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([5, 3]);
-    ctx.stroke();
     ctx.restore();
   }
 
