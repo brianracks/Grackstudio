@@ -259,3 +259,49 @@ export function hitInteriorWall(
 export function closeToleranceFt(scale: number): number {
   return Math.max(1.5, 14 / Math.max(scale, 0.001));
 }
+
+/** Dimension type size on the floor plan. `pxPerFt` is canvas pixels or PDF points per foot. */
+export function planDimensionFontPx(pxPerFt: number): number {
+  return Math.round(Math.max(11, Math.min(15, 9 + pxPerFt * 0.45)));
+}
+
+/** How far, in page pixels, a wall-length label sits outside the wall. */
+export function planDimensionOffsetPx(fontPx: number): number {
+  return fontPx * 0.5 + 12;
+}
+
+/**
+ * Angle of a rack run's length axis, using the same upright rule as wall labels
+ * so text follows the bay and stays readable.
+ */
+export function alongAxisAngle(rotationDeg: number): number {
+  const rad = ((rotationDeg || 0) * Math.PI) / 180;
+  return readableSegmentAngle({ xFt: 0, yFt: 0 }, { xFt: Math.cos(rad), yFt: Math.sin(rad) });
+}
+
+export interface SegmentLabelPose {
+  text: string;
+  angleRad: number;
+  normal: { x: number; y: number };
+  offsetPx: number;
+  fontPx: number;
+}
+
+/** Shared placement for a wall-length label on the canvas and in the PDF. */
+export function segmentLabelPose(
+  from: PlanPoint,
+  to: PlanPoint,
+  inside: PlanPoint,
+  pxPerFt: number,
+): SegmentLabelPose | null {
+  const lengthFt = planDistance(from, to);
+  if (lengthFt < 0.05) return null;
+  const fontPx = planDimensionFontPx(pxPerFt);
+  return {
+    text: formatPlanLength(lengthFt),
+    angleRad: readableSegmentAngle(from, to),
+    normal: outwardPlanNormal(from, to, inside),
+    offsetPx: planDimensionOffsetPx(fontPx),
+    fontPx,
+  };
+}
