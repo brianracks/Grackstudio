@@ -12,6 +12,7 @@ const BAND_H = 78;
 
 export interface FloorPlanPdfInput {
   name: string;
+  projectName?: string;
   date: Date;
   facility: Facility;
   groups: ConfigGroup[];
@@ -317,8 +318,11 @@ function drawTitleBand(doc: jsPDF, input: FloorPlanPdfInput, scale: number) {
   doc.text("RackCraft Pro  ·  Floor plan", MARGIN + 10, top + 16);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
-  const name = input.name.trim() || "Untitled";
-  doc.text(`Layout: ${name}`, MARGIN + 10, top + 32);
+  const design = input.name.trim() || "Untitled";
+  const project = input.projectName?.trim();
+  const layout = project ? `${project} · ${design}` : design;
+  const title = layout.length > 52 ? `${layout.slice(0, 51)}...` : layout;
+  doc.text(`Layout: ${title}`, MARGIN + 10, top + 32);
   doc.text(`Date: ${isoDate(input.date)}`, MARGIN + 10, top + 46);
   doc.text("Units: feet and inches", MARGIN + 10, top + 60);
   doc.text(

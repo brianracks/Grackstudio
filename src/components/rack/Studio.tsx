@@ -12,6 +12,7 @@ import { ElevationView } from "@/components/rack/ElevationView";
 import { Sidebar } from "@/components/rack/Sidebar";
 import { Sheet } from "@/components/ui/sheet";
 import { TABS, type TabId } from "@/lib/rack/types";
+import { readLibrary } from "@/lib/rack/projects";
 import { useRackStore } from "@/lib/rack/store";
 import { cn } from "@/lib/utils";
 import type { ConfigGroup, Facility } from "@/lib/rack/types";
@@ -116,6 +117,12 @@ export function Studio() {
 
   useEffect(() => {
     void Promise.resolve(useRackStore.persist.rehydrate()).then(() => {
+      try {
+        readLibrary();
+      } catch {
+        /* storage unavailable */
+      }
+      useRackStore.getState().markClean();
       try {
         if (typeof localStorage === "undefined") return;
         const v2 = localStorage.getItem("rackcraft-pro-v2");

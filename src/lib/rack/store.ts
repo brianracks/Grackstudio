@@ -9,6 +9,7 @@ import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./gu
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
+import { readLibrary } from "./projects";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
 import type {
@@ -46,6 +47,12 @@ interface RackState {
   manualBomLines: ManualBomLine[];
   measurementsMode: MeasurementsMode;
   currentDesignName: string | null;
+  currentProjectId: string | null;
+  currentDesignId: string | null;
+  /** JSON of the last saved or loaded snapshot. Not persisted. */
+  cleanStamp: string | null;
+  /** Bumps when the project library in localStorage changes. Not persisted. */
+  libraryRevision: number;
   selectedBeamLevelIdx: number | null;
   /** Bumps when New Layout runs so the 3D camera returns to the start view. */
   viewReset: number;
@@ -131,8 +138,17 @@ interface RackActions {
       showLabels?: boolean;
     },
     name?: string | null,
+    open?: { projectId: string | null; designId: string | null },
   ) => void;
   setCurrentDesignName: (name: string | null) => void;
+  assignOpenDesign: (
+    projectId: string | null,
+    designId: string | null,
+    name?: string | null,
+  ) => void;
+  markClean: () => void;
+  designIsDirty: () => boolean;
+  touchLibrary: () => void;
   undo: () => void;
   redo: () => void;
   beginDragHistory: () => void;
@@ -151,6 +167,8 @@ interface DesignDoc {
   measurementsMode: MeasurementsMode;
   activeGroupId: string;
   currentDesignName: string | null;
+  currentProjectId: string | null;
+  currentDesignId: string | null;
 }
 
 function designDoc(state: RackState): DesignDoc {
@@ -166,6 +184,8 @@ function designDoc(state: RackState): DesignDoc {
     measurementsMode: state.measurementsMode,
     activeGroupId: state.activeGroupId,
     currentDesignName: state.currentDesignName,
+    currentProjectId: state.currentProjectId,
+    currentDesignId: state.currentDesignId,
   };
 }
 
@@ -222,6 +242,8 @@ export const useRackStore = create<RackStore>()(
       };
       return {
       ...freshWorkingDesign(),
+      cleanStamp: null,
+      libraryRevision: 0,
       viewReset: 0,
       undoStack: [],
       redoStack: [],
@@ -882,7 +904,7 @@ export const useRackStore = create<RackStore>()(
         };
       },
 
-      applySnapshot: (state, name) => {
+      applySnapshot: (state, name, open) => {
         const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...state.facility });
         setDesign({
           groups: layout(state.groups, facility.aisleWidthFt),
@@ -896,10 +918,30 @@ export const useRackStore = create<RackStore>()(
           showLabels: state.showLabels ?? get().showLabels,
           selectedItems: [],
           ...(name !== undefined ? { currentDesignName: name } : {}),
+          ...(open
+            ? { currentProjectId: open.projectId, currentDesignId: open.designId }
+            : {}),
         });
       },
 
       setCurrentDesignName: (currentDesignName) => setDesign({ currentDesignName }),
+
+      assignOpenDesign: (currentProjectId, currentDesignId, currentDesignName) =>
+        setDesign({
+          currentProjectId,
+          currentDesignId,
+          ...(currentDesignName !== undefined ? { currentDesignName } : {}),
+        }),
+
+      markClean: () => set({ cleanStamp: JSON.stringify(get().getSnapshot()) }),
+
+      designIsDirty: () => {
+        const stamp = get().cleanStamp;
+        if (stamp == null) return false;
+        return JSON.stringify(get().getSnapshot()) !== stamp;
+      },
+
+      touchLibrary: () => set({ libraryRevision: get().libraryRevision + 1 }),
 
       undo: () => {
         const current = get();
@@ -984,10 +1026,23 @@ export const useRackStore = create<RackStore>()(
           manualBomLines: sanitizeManualBomLines(p.manualBomLines),
           selectedItems: [],
           measurementsMode: p.measurementsMode ?? "selected",
+          currentProjectId: p.currentProjectId ?? null,
+          currentDesignId: p.currentDesignId ?? null,
+          cleanStamp: null,
+          libraryRevision: current.libraryRevision,
           undoStack: [],
           redoStack: [],
           dragOrigin: null,
         };
+      },
+      version: 1,
+      migrate: (persisted) => {
+        try {
+          readLibrary();
+        } catch {
+          /* storage unavailable during migrate */
+        }
+        return persisted as RackStore;
       },
       partialize: (s) => ({
         groups: s.groups,
@@ -1001,6 +1056,8 @@ export const useRackStore = create<RackStore>()(
         showLabels: s.showLabels,
         measurementsMode: s.measurementsMode,
         currentDesignName: s.currentDesignName,
+        currentProjectId: s.currentProjectId,
+        currentDesignId: s.currentDesignId,
       }),
     },
   ),

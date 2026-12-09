@@ -1,11 +1,13 @@
-import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Undo2, Upload } from "lucide-react";
+import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Save, Undo2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { DesignManager } from "@/components/rack/DesignManager";
+import { ProjectsPanel } from "@/components/rack/ProjectsPanel";
 import { SourceLogo } from "@/components/rack/SourceLogo";
 import { isFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { floorPlanPdfBlob, floorPlanPdfFilename } from "@/lib/rack/floor-plan-pdf";
+import { saveDesignAs, saveOpenDesign } from "@/lib/rack/project-session";
+import { findProject, readLibrary } from "@/lib/rack/projects";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import { downloadBlob, downloadText } from "@/lib/utils";
 
@@ -25,9 +27,20 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const buildingFeatures = useRackStore((s) => s.buildingFeatures);
   const manualBomLines = useRackStore((s) => s.manualBomLines);
   const currentDesignName = useRackStore((s) => s.currentDesignName);
+  const currentProjectId = useRackStore((s) => s.currentProjectId);
+  const libraryRevision = useRackStore((s) => s.libraryRevision);
   const active = useActiveGroup();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [designsOpen, setDesignsOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [storedProject, setStoredProject] = useState<string | null>(null);
+  useEffect(() => {
+    const library = readLibrary();
+    setStoredProject(
+      findProject(library, currentProjectId)?.name ?? library.projects[0]?.name ?? "My Designs",
+    );
+  }, [currentProjectId, libraryRevision]);
+  const projectName = storedProject ?? "My Designs";
+  const designName = currentDesignName?.trim() || "Untitled";
   const [exportOpen, setExportOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -90,9 +103,10 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
 
   function downloadFloorPlan() {
     const date = new Date();
-    const name = currentDesignName?.trim() || "Untitled";
+    const name = designName;
     const blob = floorPlanPdfBlob({
       name,
+      projectName,
       date,
       facility,
       groups,
@@ -119,7 +133,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const visibleCount = groups.filter((g) => g.visibleInFloorPlan !== false).length;
 
   return (
-    <header className="no-print flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3 sm:px-4">
+    <header className="no-print flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5 sm:px-4">
       <div className="flex min-w-0 items-center gap-3">
         <Button
           variant="ghost"
@@ -143,16 +157,57 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
               Pro
             </span>
           </h1>
-          <p className="hidden truncate text-xs text-muted sm:block">
-            Design:{" "}
-            <span className="font-semibold text-foreground">
-              {currentDesignName || "Untitled"}
-            </span>
+          <p className="truncate text-[11px] text-muted sm:text-xs">
+            <span className="font-semibold text-foreground">{projectName}</span>
+            <span> · {designName}</span>
           </p>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
+        <Button
+          type="button"
+          size="lg"
+          className="px-2.5"
+          onClick={() => {
+            const result = saveOpenDesign();
+            if (result === "needs-name") {
+              const name = window.prompt("Design name", designName === "Untitled" ? "" : designName);
+              if (!name?.trim()) return;
+              if (saveDesignAs(name) !== "saved") {
+                toast.error("Could not save. Browser storage may be full.");
+                return;
+              }
+              toast.success(`Saved “${name.trim()}”`);
+              return;
+            }
+            if (result === "failed") {
+              toast.error("Could not save. Browser storage may be full.");
+              return;
+            }
+            toast.success("Design saved");
+          }}
+        >
+          <Save className="size-4" />
+          Save
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          className="px-2.5"
+          onClick={() => {
+            const name = window.prompt("Save design as", designName === "Untitled" ? "" : designName);
+            if (!name?.trim()) return;
+            if (saveDesignAs(name) !== "saved") {
+              toast.error("Could not save. Browser storage may be full.");
+              return;
+            }
+            toast.success(`Saved “${name.trim()}”`);
+          }}
+        >
+          Save as
+        </Button>
         <Button
           type="button"
           size="lg"
@@ -284,12 +339,15 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           }}
         />
         <Button
+          type="button"
           variant="secondary"
-          size="icon-sm"
-          onClick={() => setDesignsOpen(true)}
-          aria-label="Saved designs"
+          size="lg"
+          className="px-2.5"
+          onClick={() => setProjectsOpen(true)}
+          aria-label="Projects"
         >
-          <FolderOpen className="size-3.5" />
+          <FolderOpen className="size-4" />
+          <span className="hidden sm:inline">Projects</span>
         </Button>
         <Button
           variant="secondary"
@@ -349,7 +407,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           <span className="hidden sm:inline">Print</span>
         </Button>
       </div>
-      <DesignManager open={designsOpen} onOpenChange={setDesignsOpen} />
+      <ProjectsPanel open={projectsOpen} onOpenChange={setProjectsOpen} />
     </header>
   );
 }

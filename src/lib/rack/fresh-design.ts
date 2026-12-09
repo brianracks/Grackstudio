@@ -27,6 +27,8 @@ export interface FreshWorkingDesign {
   manualBomLines: ManualBomLine[];
   measurementsMode: MeasurementsMode;
   currentDesignName: null;
+  currentProjectId: null;
+  currentDesignId: null;
   selectedBeamLevelIdx: null;
 }
 
@@ -52,6 +54,8 @@ export function freshWorkingDesign(): FreshWorkingDesign {
     manualBomLines: [],
     measurementsMode: "selected",
     currentDesignName: null,
+    currentProjectId: null,
+    currentDesignId: null,
     selectedBeamLevelIdx: null,
   };
 }
