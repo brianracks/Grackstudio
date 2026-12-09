@@ -5,6 +5,7 @@ import {
   formatPlanLength,
   hitInteriorWall,
   nextPlanPoint,
+  parsePlanLength,
   outwardPlanNormal,
   planDimensionOffsetPx,
   readableSegmentAngle,
@@ -17,18 +18,27 @@ import {
 import type { Facility } from "./types.ts";
 
 describe("floor plan drawing", () => {
-  it("snaps near a 10 ft grid line and otherwise to the nearest foot", () => {
-    assert.equal(snapPlanAxis(10.4), 10);
-    assert.equal(snapPlanAxis(9.4), 10);
-    assert.equal(snapPlanAxis(12.4), 12);
-    assert.equal(snapPlanAxis(12.6), 13);
+  it("snaps onto a 10 ft grid line within an inch, otherwise to the nearest inch", () => {
+    assert.equal(snapPlanAxis(10 + 0.04), 10);
+    assert.equal(formatPlanLength(snapPlanAxis(10.5)), "10' 6\"");
+    assert.equal(formatPlanLength(snapPlanAxis(12 + 5 / 12)), "12' 5\"");
+    assert.equal(formatPlanLength(snapPlanAxis(12.6)), "12' 7\"");
   });
 
-  it("constrains a segment to horizontal or vertical", () => {
+  it("constrains a segment to horizontal or vertical on inch marks", () => {
     const from = { xFt: 10, yFt: 20 };
-    assert.deepEqual(nextPlanPoint(from, { xFt: 34.2, yFt: 23.1 }, true), { xFt: 34, yFt: 20 });
-    assert.deepEqual(nextPlanPoint(from, { xFt: 12.2, yFt: 48.4 }, true), { xFt: 10, yFt: 48 });
-    assert.deepEqual(nextPlanPoint(from, { xFt: 34.2, yFt: 23.1 }, false), { xFt: 34, yFt: 23 });
+    assert.deepEqual(nextPlanPoint(from, { xFt: 34.2, yFt: 23.1 }, true), {
+      xFt: Math.round(34.2 * 12) / 12,
+      yFt: 20,
+    });
+    assert.deepEqual(nextPlanPoint(from, { xFt: 12.2, yFt: 48.4 }, true), {
+      xFt: 10,
+      yFt: Math.round(48.4 * 12) / 12,
+    });
+    assert.deepEqual(nextPlanPoint(from, { xFt: 34.2, yFt: 23.1 }, false), {
+      xFt: Math.round(34.2 * 12) / 12,
+      yFt: Math.round(23.1 * 12) / 12,
+    });
   });
 
   it("rebases a notched outline onto its bounding box", () => {
@@ -49,21 +59,36 @@ describe("floor plan drawing", () => {
   });
 
   it("formats a segment in feet and inches", () => {
-    assert.equal(formatPlanLength(12), "12'-0\"");
-    assert.equal(formatPlanLength(12.5), "12'-6\"");
+    assert.equal(formatPlanLength(12), "12' 0\"");
+    assert.equal(formatPlanLength(12.5), "12' 6\"");
+    assert.equal(formatPlanLength(24 + 6 / 12), "24' 6\"");
+    assert.equal(formatPlanLength(24 + 6.5 / 12), "24' 6 1/2\"");
+  });
+
+  it("reads typed lengths in feet and inches", () => {
+    assert.equal(parsePlanLength("24'6\""), 24.5);
+    assert.equal(parsePlanLength("24' 6\""), 24.5);
+    assert.equal(parsePlanLength("24'-6\""), 24.5);
+    assert.equal(parsePlanLength("24 6"), 24.5);
+    assert.equal(parsePlanLength('294"'), 24.5);
+    assert.equal(parsePlanLength("24.5"), 24.5);
+    assert.equal(parsePlanLength("24'"), 24);
+    assert.equal(parsePlanLength("24' 6 1/2\""), 24 + 6.5 / 12);
+    assert.equal(parsePlanLength("24' 1/2\""), 24 + 0.5 / 12);
+    assert.equal(parsePlanLength(""), null);
   });
 
   it("places a wall label outside the wall, rotated to follow it", () => {
     const inside = { xFt: 50, yFt: 40 };
     const top = segmentLabelPose({ xFt: 0, yFt: 0 }, { xFt: 120, yFt: 0 }, inside, 4.5);
     assert.ok(top);
-    assert.equal(top.text, "120'-0\"");
+    assert.equal(top.text, "120' 0\"");
     assert.ok(Math.abs(top.angleRad) < 1e-9);
     assert.ok(top.normal.y < 0);
     assert.equal(top.offsetPx, planDimensionOffsetPx(top.fontPx));
     const side = segmentLabelPose({ xFt: 0, yFt: 100 }, { xFt: 0, yFt: 0 }, inside, 4.5);
     assert.ok(side);
-    assert.equal(side.text, "100'-0\"");
+    assert.equal(side.text, "100' 0\"");
     assert.ok(Math.abs(side.angleRad - Math.PI / 2) < 1e-6);
     assert.ok(side.normal.x < 0);
     assert.ok(Math.abs(alongAxisAngle(0)) < 1e-9);

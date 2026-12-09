@@ -1,6 +1,7 @@
 import DxfParser from "dxf-parser";
 import { mergeSpecs, specFromAttribute } from "./specs.ts";
 import type { DrawingSource, RackSpec, SrcPath, SrcPoint, SrcText } from "./types.ts";
+import { scaleFromNearbyDimensions } from "./measure.ts";
 import { feetPerInsunits } from "./units.ts";
 
 interface DxfEntity {
@@ -11,6 +12,8 @@ interface DxfEntity {
   text?: string;
   startPoint?: { x?: number; y?: number };
   position?: { x?: number; y?: number };
+  anchorPoint?: { x?: number; y?: number };
+  middleOfText?: { x?: number; y?: number };
   name?: string;
   rotation?: number;
   xScale?: number;
@@ -166,8 +169,13 @@ export function parseDxfText(
       curveCount += 1;
       return;
     }
-    if (entity.type === "TEXT" || entity.type === "MTEXT") {
-      const at = entity.type === "MTEXT" ? entity.position : entity.startPoint;
+    if (entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "DIMENSION") {
+      const at =
+        entity.type === "MTEXT"
+          ? entity.position
+          : entity.type === "DIMENSION"
+            ? (entity.middleOfText ?? entity.anchorPoint ?? entity.position)
+            : entity.startPoint;
       const point = pointOf(at);
       if (point && entity.text) {
         const placed = transform ? transform(point) : point;
@@ -224,19 +232,23 @@ export function parseDxfText(
     return { ok: false, error: "That DXF has no lines, polylines, or text to import." };
   }
 
+  const measured = units.known ? null : scaleFromNearbyDimensions(paths, texts);
+  if (measured) {
+    warnings.push("Scale was taken from the dimension text because the DXF units were not set.");
+  }
   return {
     ok: true,
     source: {
       kind: "dxf",
       fileName,
       unitName: units.unitName,
-      feetPerUnit: units.feetPerUnit,
+      feetPerUnit: measured ?? units.feetPerUnit,
       yUp: true,
       paths,
       texts,
       warnings,
-      needsScale: !units.known,
-      scaleNote: null,
+      needsScale: !units.known && measured == null,
+      scaleNote: measured ? "Matched to dimension text" : null,
     },
   };
 }

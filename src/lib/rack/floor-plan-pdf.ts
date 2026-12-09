@@ -9,7 +9,12 @@ import { guardRailPath } from "./guard-rail.ts";
 import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
 import { drawRotatedLabel } from "./pdf-label.ts";
 import { drawRackElevations } from "./pdf-elevation.ts";
-import { formatPlanLength, planCentroid, segmentLabelPose } from "./plan-draw.ts";
+import {
+  formatPlanLength,
+  planCentroid,
+  planSegmentLengths,
+  segmentLabelPose,
+} from "./plan-draw.ts";
 import { rackEndBars, rackRunPlan } from "./rack-plan.ts";
 import type {
   BuildingFeature,
@@ -495,6 +500,44 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput): number {
       y,
     );
     y += 13;
+  }
+  y += 16;
+  if (y <= PAGE_H - MARGIN) {
+    doc.setFont("helvetica", "bold");
+    doc.text("Walls", MARGIN, y);
+    doc.setFont("helvetica", "normal");
+    y += 14;
+    const exterior =
+      input.facility.outline && input.facility.outline.length >= 3
+        ? input.facility.outline
+        : [
+            { xFt: 0, yFt: 0 },
+            { xFt: input.facility.widthFt, yFt: 0 },
+            { xFt: input.facility.widthFt, yFt: input.facility.lengthFt },
+            { xFt: 0, yFt: input.facility.lengthFt },
+          ];
+    if (y <= PAGE_H - MARGIN) {
+      doc.text(
+        `Exterior  ${planSegmentLengths(exterior, true).map(formatPlanLength).join("  ·  ")}`,
+        MARGIN,
+        y,
+      );
+      y += 13;
+    }
+    const interiors = input.facility.interiorWalls ?? [];
+    if (interiors.length === 0) {
+      if (y <= PAGE_H - MARGIN) doc.text("No interior walls.", MARGIN, y);
+    } else {
+      for (const wall of interiors) {
+        if (y > PAGE_H - MARGIN) break;
+        doc.text(
+          `Interior  ${planSegmentLengths(wall.points, false).map(formatPlanLength).join("  ·  ")}`,
+          MARGIN,
+          y,
+        );
+        y += 13;
+      }
+    }
   }
   return y;
 }

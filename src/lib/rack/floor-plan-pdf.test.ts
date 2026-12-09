@@ -54,6 +54,8 @@ describe("floor plan pdf", () => {
     assert.ok(raw.includes("North Warehouse"));
     assert.ok(raw.includes("Acme Bay"));
     assert.ok(raw.includes("feet and inches"));
+    assert.ok(raw.includes("120' 0\""));
+    assert.ok(raw.includes("100' 0\""));
     assert.ok(raw.includes("(N)"));
   });
 
@@ -107,8 +109,8 @@ describe("floor plan pdf", () => {
     const plan = await pageTexts(pdf, 1);
     const frame = { x: 28, y: 42, w: 736, h: 450 };
     const fitted = fitPlan(facility.widthFt, facility.lengthFt, frame);
-    const left = leftmost(plan, `100'-0"`);
-    const north = highest(plan, `120'-0"`);
+    const left = leftmost(plan, `100' 0"`);
+    const north = highest(plan, `120' 0"`);
     const leftWall = fitted.toPage(0, facility.lengthFt / 2);
     const northWall = fitted.toPage(facility.widthFt / 2, 0);
     assert.ok(left.x < leftWall.x - 8, `left label ${left.x} should sit outside ${leftWall.x}`);
@@ -125,9 +127,9 @@ describe("floor plan pdf", () => {
     const summaryText = summary.map((item) => item.str).join(" ");
     assert.match(summaryText, /Front elevation/);
     assert.match(summaryText, /4 bays/);
-    assert.match(summaryText, /5'-0"/);
-    assert.match(summaryText, /10'-0"/);
-    assert.match(summaryText, /15'-0"/);
+    assert.match(summaryText, /5' 0"/);
+    assert.match(summaryText, /10' 0"/);
+    assert.match(summaryText, /15' 0"/);
   });
 
   it("continues rack elevations onto extra pages", () => {

@@ -64,7 +64,9 @@ export function computeBom(
     }> = [
       {
         type: "Upright Frame",
-        desc: `${group.uprightHeight}" H × ${group.uprightDepth}" D (${group.manufacturer})`,
+        desc: `${group.uprightHeight}" H × ${group.uprightDepth}" D (${group.manufacturer})${
+          group.uprightCapacityLb ? ` · ${group.uprightCapacityLb.toLocaleString()} lbs` : ""
+        }`,
         key: "upright",
         qty: totalUprights,
       },

@@ -1,9 +1,9 @@
 import type { Facility, InteriorWall, PlanPoint } from "./types";
 
-/** The floor-plan grid is drawn every 10 ft. Points also land on whole feet. */
+/** The floor-plan grid is drawn every 10 ft. New wall points land on whole inches. */
 export const PLAN_GRID_FT = 10;
-export const PLAN_FINE_FT = 1;
-const GRID_SNAP_FT = 0.75;
+export const PLAN_FINE_FT = 1 / 12;
+const GRID_SNAP_FT = 1 / 12;
 
 export function snapPlanAxis(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -34,16 +34,74 @@ export function planDistance(a: PlanPoint, b: PlanPoint): number {
   return Math.hypot(a.xFt - b.xFt, a.yFt - b.yFt);
 }
 
+/** Length of each wall segment, in feet. A closed outline includes the last edge. */
+export function planSegmentLengths(points: PlanPoint[], closed: boolean): number[] {
+  const lengths: number[] = [];
+  for (let i = 1; i < points.length; i++) lengths.push(planDistance(points[i - 1], points[i]));
+  if (closed && points.length > 2) lengths.push(planDistance(points[points.length - 1], points[0]));
+  return lengths;
+}
+
 export function isNearPlanPoint(a: PlanPoint, b: PlanPoint, toleranceFt: number): boolean {
   return planDistance(a, b) <= toleranceFt;
 }
 
-/** Feet and inches, matching the rest of the app's inch labels. */
+/** Feet and inches, for example 24' 6" or 24' 6 1/2". Stored lengths stay in decimal feet. */
 export function formatPlanLength(feet: number): string {
-  const totalIn = Math.round(Math.abs(feet) * 12);
-  const ft = Math.floor(totalIn / 12);
-  const inches = totalIn % 12;
-  return `${ft}'-${inches}"`;
+  const sign = feet < 0 ? "-" : "";
+  const halves = Math.round(Math.abs(feet) * 24);
+  const wholeIn = Math.floor(halves / 2);
+  const half = halves % 2 === 1;
+  const ft = Math.floor(wholeIn / 12);
+  const inches = wholeIn % 12;
+  const inchPart = half ? (inches === 0 ? "1/2" : `${inches} 1/2`) : String(inches);
+  return `${sign}${ft}' ${inchPart}"`;
+}
+
+/**
+ * A typed wall length. Accepts 24'6", 24' 6", 24'-6", 24 6, 294", 24.5, and 24'.
+ * A plain number is feet. Returns decimal feet.
+ */
+export function parsePlanLength(raw: string): number | null {
+  const text = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[″”]/g, '"')
+    .replace(/[′’]/g, "'")
+    .replace(/\s+/g, " ");
+  if (!text) return null;
+
+  const inchesOnly = /^(\d+(?:\.\d+)?)\s*(?:"|in(?:ch(?:es)?)?)$/.exec(text);
+  if (inchesOnly) return Number(inchesOnly[1]) / 12;
+
+  const plain = /^(\d+(?:\.\d+)?)$/.exec(text);
+  if (plain) return Number(plain[1]);
+
+  const body = text.replace(/"$/, "").trim();
+  const headed = /^(\d+(?:\.\d+)?)\s*(?:'|ft|feet)\s*-?\s*(.*)$/.exec(body);
+  if (headed) return feetAndInches(headed[1], headed[2]);
+
+  const spaced = /^(\d+(?:\.\d+)?)\s+(.+)$/.exec(body);
+  if (spaced) return feetAndInches(spaced[1], spaced[2]);
+  return null;
+}
+
+function feetAndInches(feet: string, rest: string): number | null {
+  const inches = rest.replace(/\s*in(?:ch(?:es)?)?$/, "").trim();
+  if (!inches) return feetFromParts(feet, "0");
+  const mixed = /^(\d+(?:\.\d+)?)(?:\s+(\d+)\s*\/\s*(\d+))?$/.exec(inches);
+  if (mixed) return feetFromParts(feet, mixed[1], mixed[2], mixed[3]);
+  const fraction = /^(\d+)\s*\/\s*(\d+)$/.exec(inches);
+  if (fraction) return feetFromParts(feet, "0", fraction[1], fraction[2]);
+  return null;
+}
+
+function feetFromParts(feet: string, inches?: string, num?: string, den?: string): number | null {
+  const ft = Number(feet);
+  const inch = inches ? Number(inches) : 0;
+  const fraction = num && den && Number(den) !== 0 ? Number(num) / Number(den) : 0;
+  if (![ft, inch, fraction].every(Number.isFinite)) return null;
+  return ft + (inch + fraction) / 12;
 }
 
 export function planCentroid(points: PlanPoint[]): PlanPoint {

@@ -16,6 +16,11 @@ import {
   type MarqueeRect,
 } from "@/lib/rack/floorplan";
 import {
+  detectPlanLines,
+  segmentsOfPaths,
+  snapToGuides,
+} from "@/lib/rack/import/image-outline";
+import {
   floorPlanPointerAction,
   isItemSelected,
   itemsInBox,
@@ -27,6 +32,7 @@ import { normalizeRailLength, normalizeSectionCount } from "@/lib/rack/guard-rai
 import {
   closeToleranceFt,
   formatPlanLength,
+  parsePlanLength,
   hitInteriorWall,
   isNearPlanPoint,
   nextPlanPoint,
@@ -49,6 +55,39 @@ const MEASURE_LABEL: Record<MeasurementsMode, string> = {
   all: "All aisles",
   off: "Off",
 };
+
+function guidesFromBackdrop(
+  image: HTMLImageElement,
+  backdrop: { xFt: number; yFt: number; widthFt: number; lengthFt: number },
+) {
+  const max = 800;
+  const scale = Math.min(1, max / Math.max(image.naturalWidth, image.naturalHeight, 1));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return [];
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  const lines = detectPlanLines(width, height, ctx.getImageData(0, 0, width, height).data);
+  const toSource = 1 / scale;
+  return segmentsOfPaths(
+    lines.map((points) => ({
+      points: points.map((point) => ({
+        x:
+          backdrop.xFt +
+          ((point.x * toSource) / Math.max(image.naturalWidth, 1)) * backdrop.widthFt,
+        y:
+          backdrop.yFt +
+          ((point.y * toSource) / Math.max(image.naturalHeight, 1)) * backdrop.lengthFt,
+      })),
+      closed: points.length >= 4,
+    })),
+  );
+}
 
 export function FloorPlanView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -90,6 +129,9 @@ export function FloorPlanView() {
   const groups = useRackStore((s) => s.groups);
   const planBackdrop = useRackStore((s) => s.planBackdrop);
   const backdropRef = useRef<{ image: HTMLImageElement; url: string } | null>(null);
+  const wallGuidesRef = useRef<Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>>(
+    [],
+  );
   const [backdropTick, setBackdropTick] = useState(0);
   const facility = useRackStore((s) => s.facility);
   const selected = useRackStore((s) => s.selectedItems);
@@ -157,11 +199,13 @@ export function FloorPlanView() {
   useEffect(() => {
     if (!planBackdrop) {
       backdropRef.current = null;
+      wallGuidesRef.current = [];
       return;
     }
     const image = new Image();
     image.onload = () => {
       backdropRef.current = { image, url: planBackdrop.dataUrl };
+      wallGuidesRef.current = guidesFromBackdrop(image, planBackdrop);
       setBackdropTick((tick) => tick + 1);
     };
     image.src = planBackdrop.dataUrl;
@@ -241,9 +285,15 @@ export function FloorPlanView() {
   function updateDraftHover(raw: PlanPoint, shiftKey = false) {
     const session = drawRef.current;
     if (!session) return;
-    rawPointerFt.current = raw;
+    let point = raw;
+    if (session.kind === "wall" && wallGuidesRef.current.length > 0) {
+      const reach = Math.max(0.75, (planBackdrop?.widthFt ?? 40) * 0.015);
+      const snapped = snapToGuides({ x: raw.xFt, y: raw.yFt }, wallGuidesRef.current, reach);
+      point = { xFt: snapped.x, yFt: snapped.y };
+    }
+    rawPointerFt.current = point;
     const from = session.points[session.points.length - 1] ?? null;
-    const hover = nextPlanPoint(from, raw, squareRef.current || shiftKey || shiftRef.current);
+    const hover = nextPlanPoint(from, point, squareRef.current || shiftKey || shiftRef.current);
     const next = { ...session, hover };
     drawRef.current = next;
     setDrawSession(next);
@@ -879,36 +929,28 @@ export function FloorPlanView() {
           )}
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
             <span className="text-muted">Size</span>
-            <input
-              type="number"
-              value={facility.widthFt}
-              onChange={(e) =>
-                setFacility({ widthFt: Number.parseFloat(e.target.value) || 40 })
-              }
-              className="h-8 w-14 rounded border border-border bg-background text-center font-mono"
-              aria-label="Facility width feet"
+            <LengthField
+              feet={facility.widthFt}
+              label="Facility width"
+              onCommit={(widthFt) => {
+                if (widthFt >= 4) setFacility({ widthFt });
+              }}
             />
             ×
-            <input
-              type="number"
-              value={facility.lengthFt}
-              onChange={(e) =>
-                setFacility({ lengthFt: Number.parseFloat(e.target.value) || 40 })
-              }
-              className="h-8 w-14 rounded border border-border bg-background text-center font-mono"
-              aria-label="Facility length feet"
+            <LengthField
+              feet={facility.lengthFt}
+              label="Facility length"
+              onCommit={(lengthFt) => {
+                if (lengthFt >= 4) setFacility({ lengthFt });
+              }}
             />
-            ft
             <span className="ml-1 text-muted">Aisle</span>
-            <input
-              type="number"
-              step={0.5}
-              value={facility.aisleWidthFt}
-              onChange={(e) =>
-                setFacility({ aisleWidthFt: Number.parseFloat(e.target.value) || 8 })
-              }
-              className="h-8 w-12 rounded border border-border bg-background text-center font-mono text-accent"
-              aria-label="Aisle width feet"
+            <LengthField
+              feet={facility.aisleWidthFt}
+              label="Aisle width"
+              onCommit={(aisleWidthFt) => {
+                if (aisleWidthFt >= 1) setFacility({ aisleWidthFt });
+              }}
             />
           </div>
         </div>
@@ -1024,6 +1066,7 @@ export function FloorPlanView() {
         {selectedMeta ? (
           <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,40rem)] flex-wrap items-end gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
             <span className="mb-2 font-semibold text-accent sm:mb-0">Selected {selectedMeta}</span>
+            {selected.length === 1 ? <SelectedWallLengths item={selected[0]} /> : null}
             {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
               <GuardRailFields index={selected[0].safetyIndex} />
             ) : null}
@@ -1052,5 +1095,80 @@ export function FloorPlanView() {
         )}
       </div>
     </div>
+  );
+}
+
+function SelectedWallLengths({ item }: { item: FloorPlanItem }) {
+  const walls = useRackStore((s) => s.facility.interiorWalls);
+  if (item.type !== "wall") return null;
+  const wall = (walls ?? []).find((entry) => entry.id === item.wallId);
+  if (!wall) return null;
+  const segments = wall.points.slice(1).map((point, index) => ({
+    key: `${wall.id}-${index}`,
+    feet: planDistance(wall.points[index], point),
+    onCommit: (feet: number) => setWallSegmentLength(wall.id, index, feet),
+  }));
+  return segments.map((segment, index) => (
+    <LengthField
+      key={segment.key}
+      feet={segment.feet}
+      label={segments.length > 1 ? `Wall segment ${index + 1}` : "Wall length"}
+      onCommit={segment.onCommit}
+    />
+  ));
+}
+
+function setWallSegmentLength(wallId: string, index: number, feet: number) {
+  if (!(feet >= 1 / 12)) return;
+  const walls = useRackStore.getState().facility.interiorWalls ?? [];
+  const wall = walls.find((item) => item.id === wallId);
+  if (!wall) return;
+  const start = wall.points[index];
+  const end = wall.points[index + 1];
+  if (!start || !end) return;
+  const dx = end.xFt - start.xFt;
+  const dy = end.yFt - start.yFt;
+  const len = Math.hypot(dx, dy) || 1;
+  const points = wall.points.map((point, pointIndex) =>
+    pointIndex === index + 1
+      ? { xFt: start.xFt + (dx / len) * feet, yFt: start.yFt + (dy / len) * feet }
+      : point,
+  );
+  useRackStore.getState().replaceInteriorWall(wallId, points);
+}
+
+function LengthField({
+  feet,
+  label,
+  onCommit,
+}: {
+  feet: number;
+  label: string;
+  onCommit: (feet: number) => void;
+}) {
+  const [text, setText] = useState(() => formatPlanLength(feet));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(formatPlanLength(feet));
+  }, [feet, focused]);
+  return (
+    <input
+      className="h-11 w-full min-w-28 max-w-40 rounded border border-border bg-background px-2 text-center font-mono text-sm text-accent sm:w-32"
+      aria-label={label}
+      inputMode="text"
+      autoComplete="off"
+      value={text}
+      onFocus={() => setFocused(true)}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = parsePlanLength(text);
+        if (parsed != null && parsed > 0) onCommit(parsed);
+        else setText(formatPlanLength(feet));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
   );
 }

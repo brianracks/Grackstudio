@@ -11,6 +11,7 @@ import {
   type RackRowDraft,
   type Segment,
 } from "./geometry.ts";
+import { lockMeasuredWalls } from "./measure.ts";
 import { mergeSpecs, parseRackSpec, specHasDetail } from "./specs.ts";
 import type {
   DrawingSource,
@@ -108,15 +109,18 @@ export function interpretDrawing(
   if (walls.length === 0 && racks.length === 0) {
     warnings.push("No walls or racks were detected in that file.");
   }
-  return {
-    walls,
-    racks,
-    warnings,
-    feetPerUnit,
-    yUp: source.yUp,
-    widthFt: box.widthFt,
-    lengthFt: box.lengthFt,
-  };
+  return lockMeasuredWalls(
+    {
+      walls,
+      racks,
+      warnings,
+      feetPerUnit,
+      yUp: source.yUp,
+      widthFt: box.widthFt,
+      lengthFt: box.lengthFt,
+    },
+    source.texts,
+  );
 }
 
 function isRackPath(path: InchPath, hasWallLayer: boolean): boolean {
