@@ -57,6 +57,13 @@ export function Sidebar() {
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 custom-scroll">
+        {selectedItems.length > 0 ? (
+          <p className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm font-semibold text-accent">
+            {selectedItems.length === 1
+              ? "1 item selected"
+              : `${selectedItems.length} items selected`}
+          </p>
+        ) : null}
         <section className="rounded-xl border border-accent/30 bg-surface-elevated p-3">
           <div className="mb-2 flex items-center justify-between">
             <FieldLabel className="mb-0 text-accent">Edit group</FieldLabel>
