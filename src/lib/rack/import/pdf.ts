@@ -1,7 +1,8 @@
 import { getDocument, GlobalWorkerOptions, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { decodeLayoutKeyword } from "./pdf-meta.ts";
 import type { DrawingSource, ProjectSource, SrcPath, SrcPoint, SrcText } from "./types.ts";
-import { parseDimensionInches, parsePaperScale } from "./units.ts";
+import { scaleFromNearbyDimensions } from "./measure.ts";
+import { parsePaperScale } from "./units.ts";
 
 const MOVE = 0;
 const LINE = 1;
@@ -174,41 +175,6 @@ interface PdfPage {
   }) => { promise: Promise<void> };
 }
 
-function scaleFromDimensions(paths: SrcPath[], texts: SrcText[]): number | null {
-  const segments: Array<{ a: SrcPoint; b: SrcPoint; length: number; mx: number; my: number }> = [];
-  for (const path of paths) {
-    const count = path.closed ? path.points.length : path.points.length - 1;
-    for (let i = 0; i < count; i++) {
-      const a = path.points[i];
-      const b = path.points[(i + 1) % path.points.length];
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (length < 24) continue;
-      segments.push({ a, b, length, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 });
-    }
-  }
-  const ratios: number[] = [];
-  for (const text of texts) {
-    if (/beam|frame|level|elev/i.test(text.text)) continue;
-    const inches = parseDimensionInches(text.text);
-    if (inches == null || inches < 24) continue;
-    let best: { length: number; score: number } | null = null;
-    for (const segment of segments) {
-      const along = Math.hypot(text.x - segment.mx, text.y - segment.my);
-      if (along > segment.length * 0.75) continue;
-      const score = along;
-      if (!best || score < best.score) best = { length: segment.length, score };
-    }
-    if (!best || best.score > 36) continue;
-    ratios.push(inches / 12 / best.length);
-  }
-  if (ratios.length === 0) return null;
-  ratios.sort((a, b) => a - b);
-  const median = ratios[Math.floor(ratios.length / 2)];
-  const agreeing = ratios.filter((ratio) => Math.abs(ratio - median) / median < 0.08);
-  if (agreeing.length < 1 || !(median > 0)) return null;
-  return median;
-}
-
 export async function parsePdfBytes(
   data: Uint8Array,
   fileName: string,
@@ -256,7 +222,7 @@ export async function parsePdfBytes(
 
   const note =
     best.texts.map((text) => parsePaperScale(text.text)).find((scale) => scale != null) ?? null;
-  const measured = note ? null : scaleFromDimensions(best.paths, best.texts);
+  const measured = note ? null : scaleFromNearbyDimensions(best.paths, best.texts);
   const feetPerUnit = note?.feetPerPoint ?? measured ?? 10 / 72;
   const needsScale = !note && measured == null;
   if (needsScale) {
@@ -329,4 +295,22 @@ async function renderPageImage(
 
 export function setPdfWorkerSrc(src: string) {
   GlobalWorkerOptions.workerSrc = src;
+}
+
+/** All text on the first few pages, for a spec sheet rather than a floor plan. */
+export async function extractPdfPlainText(data: Uint8Array): Promise<string> {
+  if (!GlobalWorkerOptions.workerSrc) return "";
+  const pdf = await getDocument({ data, disableFontFace: true, useSystemFonts: true }).promise;
+  const pages = Math.min(pdf.numPages, 3);
+  const chunks: string[] = [];
+  for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
+    const page = await pdf.getPage(pageNumber);
+    const content = await page.getTextContent();
+    const line = content.items
+      .map((item) => (item && typeof item === "object" && "str" in item ? String(item.str) : ""))
+      .filter(Boolean)
+      .join(" ");
+    if (line.trim()) chunks.push(line);
+  }
+  return chunks.join("\n");
 }

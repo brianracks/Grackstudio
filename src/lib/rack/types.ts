@@ -115,6 +115,8 @@ export interface ConfigGroup {
   uprightColor: string;
   beamLength: number;
   beamCapacity: number;
+  /** Pounds, when a spec sheet named an upright capacity. */
+  uprightCapacityLb?: number;
   beamColor: string;
   deckingType: DeckingType;
   hasColumnProtectors: boolean;

@@ -6,8 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { computeBom } from "@/lib/rack/bom";
 import { designFromPlan, designFromProject } from "@/lib/rack/import/apply";
+import { traceRasterPlan } from "@/lib/rack/import/auto-trace";
 import { interpretDrawing, specKey } from "@/lib/rack/import/detect";
+import { applySpecsToGroups, type SpecDocument } from "@/lib/rack/import/documents";
 import { suggestOutline } from "@/lib/rack/import/image-outline";
+import { recognizePlanText } from "@/lib/rack/import/ocr";
 import { parseFloorPlanFile } from "@/lib/rack/import/parse";
 import { parseElevationList } from "@/lib/rack/import/specs";
 import type {
@@ -19,7 +22,9 @@ import type {
   SrcPoint,
 } from "@/lib/rack/import/types";
 import { formatPlanLength, planDistance } from "@/lib/rack/plan-draw";
+import { addProjectDocument, loadProjectLibrary, saveProjectLibrary } from "@/lib/rack/projects";
 import { useRackStore } from "@/lib/rack/store";
+import { SpecSheets } from "@/components/rack/SpecSheets";
 import type { ConfigGroup, PlanPoint } from "@/lib/rack/types";
 
 const UNITS = [
@@ -72,12 +77,14 @@ export function ImportFloorPlan() {
   const [reading, setReading] = useState(false);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [mode, setMode] = useState<"replace" | "add">("replace");
+  const [documents, setDocuments] = useState<SpecDocument[]>([]);
 
   async function onFile(file: File | undefined) {
     if (!file) return;
     setReading(true);
     setOpen(true);
     const parsed = await parseFloorPlanFile(file);
+    const source = parsed.ok ? await traceImportedImage(parsed.source) : null;
     setReading(false);
     if (!parsed.ok) {
       setOpen(false);
@@ -85,12 +92,13 @@ export function ImportFloorPlan() {
       return;
     }
     setMode("replace");
-    if (parsed.source.kind === "project") {
+    if (!source || source.kind === "project") {
+      if (!source || source.kind !== "project") return;
       setReview({
         kind: "project",
-        fileName: parsed.source.fileName,
-        payload: parsed.source.payload,
-        groups: parsed.source.payload.groups.map((group) => ({ ...group })),
+        fileName: source.fileName,
+        payload: source.payload,
+        groups: source.payload.groups.map((group) => ({ ...group })),
         disabledGroups: [],
         disabledWalls: [],
       });
@@ -98,8 +106,8 @@ export function ImportFloorPlan() {
     }
     setReview({
       kind: "drawing",
-      source: parsed.source,
-      feetPerUnit: parsed.source.feetPerUnit,
+      source,
+      feetPerUnit: source.feetPerUnit,
       disabledWalls: [],
       disabledRacks: [],
       edits: {},
@@ -110,7 +118,7 @@ export function ImportFloorPlan() {
       distance: "",
       distanceUnit: "ft",
       suggestion: null,
-      tool: "calibrate",
+      tool: source.needsScale ? "calibrate" : "trace",
     });
   }
 
@@ -155,7 +163,9 @@ export function ImportFloorPlan() {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-4 custom-scroll">
               {reading ? (
-                <p className="text-sm text-muted">Reading the file…</p>
+                <p className="text-sm text-muted">
+                  Reading the file and looking for walls and measurements…
+                </p>
               ) : review?.kind === "drawing" ? (
                 <DrawingBody review={review} onChange={setReview} />
               ) : review?.kind === "project" ? (
@@ -164,6 +174,31 @@ export function ImportFloorPlan() {
                 <p className="text-sm text-muted">Choose a DXF, PDF, image, or layout file.</p>
               )}
             </div>
+            {review ? (
+              <div className="border-t border-border px-4 py-3">
+                <SpecSheets
+                  documents={documents}
+                  onChange={setDocuments}
+                  onApply={(document) => {
+                    const state = useRackStore.getState();
+                    const groups = applySpecsToGroups(state.groups, document.spec);
+                    if (groups === state.groups) {
+                      toast.error("No rack matched that sheet. Check the beam or upright size.");
+                      return;
+                    }
+                    state.applyImportedLayout({
+                      facility: state.facility,
+                      groups,
+                      safetyElements: state.safetyElements,
+                      buildingFeatures: state.buildingFeatures,
+                      manualBomLines: state.manualBomLines,
+                    });
+                    rememberDocuments([document]);
+                    toast.success("Spec sheet applied to the matching racks");
+                  }}
+                />
+              </div>
+            ) : null}
             <footer className="flex flex-col gap-2 border-t border-border p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex gap-2">
                 <Button
@@ -188,7 +223,8 @@ export function ImportFloorPlan() {
                   disabled={!review || reading}
                   onClick={() => {
                     if (!review) return;
-                    const error = applyReview(review, mode);
+                    const error = applyReview(review, mode, documents);
+                    if (!error) rememberDocuments(documents);
                     if (error) {
                       toast.error(error);
                       return;
@@ -290,6 +326,13 @@ function DrawingBody({
         {review.source.kind === "pdf" ? <PdfScale review={review} onChange={patch} /> : null}
         {review.source.kind === "dxf" ? <DxfScale review={review} onChange={patch} /> : null}
         {review.source.image ? <ImageTools review={review} onChange={patch} /> : null}
+        {review.source.paths.some((path) => /wall/i.test(path.layer)) ? (
+          <p className="text-xs text-muted">
+            Walls were traced from the drawing
+            {review.source.scaleNote ? ` and scaled from “${review.source.scaleNote}”` : ""}.
+            Uncheck a wall below if it should not be imported.
+          </p>
+        ) : null}
         {plan.warnings.map((warning) => (
           <p key={warning} className="text-xs text-warn">
             {warning}
@@ -447,7 +490,12 @@ function ImageTools({
       </div>
       {review.tool === "calibrate" ? (
         <>
-          <p className="text-xs text-muted">
+          {review.source.paths.length > 0 ? (
+        <p className="text-xs text-muted">
+          Walls were traced from the photo. Use these tools only if a length or a wall is wrong.
+        </p>
+      ) : null}
+      <p className="text-xs text-muted">
             {review.calA && !review.calB
               ? "Tap the second point of a known distance."
               : "Tap two points that you know the real distance between."}
@@ -1063,7 +1111,38 @@ function editsToSpecs(racks: InterpretedRack[], edits: Record<string, RackEdit>)
   return rackEdits;
 }
 
-function applyReview(review: ReviewState, mode: "replace" | "add"): string | null {
+function rememberDocuments(documents: SpecDocument[]) {
+  if (documents.length === 0) return;
+  const projectId = useRackStore.getState().currentProjectId;
+  if (!projectId) {
+    toast("Create or open a project to keep these spec sheets.");
+    return;
+  }
+  let library = loadProjectLibrary(localStorage);
+  for (const document of documents) {
+    library = addProjectDocument(library, projectId, document) ?? library;
+  }
+  if (!saveProjectLibrary(localStorage, library)) {
+    toast.error("The spec sheet was applied, but it could not be saved with the project.");
+  }
+}
+
+function withSpecs<T extends { groups: import("@/lib/rack/types").ConfigGroup[] }>(
+  applied: T,
+  documents: SpecDocument[],
+): T {
+  const groups = documents.reduce(
+    (current, document) => applySpecsToGroups(current, document.spec),
+    applied.groups,
+  );
+  return { ...applied, groups };
+}
+
+function applyReview(
+  review: ReviewState,
+  mode: "replace" | "add",
+  documents: SpecDocument[] = [],
+): string | null {
   const current = useRackStore.getState();
   const slice = {
     facility: current.facility,
@@ -1074,7 +1153,8 @@ function applyReview(review: ReviewState, mode: "replace" | "add"): string | nul
   };
   if (review.kind === "project") {
     useRackStore.getState().applyImportedLayout(
-      designFromProject(
+      withSpecs(
+        designFromProject(
         {
           kind: "project",
           fileName: review.fileName,
@@ -1086,6 +1166,8 @@ function applyReview(review: ReviewState, mode: "replace" | "add"): string | nul
           disabledGroupIds: new Set(review.disabledGroups),
           disabledWallIds: new Set(review.disabledWalls),
         },
+      ),
+        documents,
       ),
     );
     useRackStore.getState().setTab("floorplan");
@@ -1107,15 +1189,76 @@ function applyReview(review: ReviewState, mode: "replace" | "add"): string | nul
       return "Check the rack sizes. Lengths need to be numbers.";
   }
   useRackStore.getState().applyImportedLayout(
-    designFromPlan(plan, source, slice, {
+    withSpecs(
+      designFromPlan(plan, source, slice, {
       mode,
       disabledWallIds: new Set(review.disabledWalls),
       disabledRackIds: new Set(review.disabledRacks),
       rackEdits: edits,
     }),
+      documents,
+    ),
   );
   useRackStore.getState().setTab("floorplan");
   return null;
+}
+
+async function traceImportedImage(source: import("@/lib/rack/import/types").ImportSource) {
+  if (source.kind !== "image" || !source.image) return source;
+  const pixels = await rasterPixels(source.image.dataUrl, 800);
+  const recognized = await recognizePlanText(source.image.dataUrl);
+  if (!pixels) {
+    return {
+      ...source,
+      texts: recognized.texts,
+      warnings: [...source.warnings, recognized.warning].filter((warning): warning is string =>
+        Boolean(warning),
+      ),
+    };
+  }
+  const traced = traceRasterPlan(
+    pixels.width,
+    pixels.height,
+    pixels.data,
+    recognized.texts,
+    pixels.toSource,
+  );
+  const warnings = [
+    ...(traced ? traced.warnings : ["No straight walls were detected. Set a scale and trace them."]),
+    recognized.warning,
+  ].filter((warning): warning is string => Boolean(warning));
+  if (!traced) {
+    return { ...source, texts: recognized.texts, warnings };
+  }
+  return {
+    ...source,
+    paths: traced.paths,
+    texts: recognized.texts,
+    feetPerUnit: traced.feetPerUnit || source.feetPerUnit,
+    needsScale: traced.needsScale,
+    scaleNote: traced.scaleNote,
+    warnings,
+  };
+}
+
+async function rasterPixels(dataUrl: string, max: number) {
+  const image = new Image();
+  image.src = dataUrl;
+  try {
+    await image.decode();
+  } catch {
+    return null;
+  }
+  const scale = Math.min(1, max / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, width, height);
+  return { width, height, data: ctx.getImageData(0, 0, width, height).data, toSource: 1 / scale };
 }
 
 async function suggestImageOutline(dataUrl: string): Promise<SrcPoint[] | null> {
