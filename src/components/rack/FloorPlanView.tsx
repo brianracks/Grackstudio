@@ -16,6 +16,11 @@ import {
   type MarqueeRect,
 } from "@/lib/rack/floorplan";
 import {
+  detectPlanLines,
+  segmentsOfPaths,
+  snapToGuides,
+} from "@/lib/rack/import/image-outline";
+import {
   floorPlanPointerAction,
   isItemSelected,
   itemsInBox,
@@ -49,6 +54,39 @@ const MEASURE_LABEL: Record<MeasurementsMode, string> = {
   all: "All aisles",
   off: "Off",
 };
+
+function guidesFromBackdrop(
+  image: HTMLImageElement,
+  backdrop: { xFt: number; yFt: number; widthFt: number; lengthFt: number },
+) {
+  const max = 800;
+  const scale = Math.min(1, max / Math.max(image.naturalWidth, image.naturalHeight, 1));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return [];
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  const lines = detectPlanLines(width, height, ctx.getImageData(0, 0, width, height).data);
+  const toSource = 1 / scale;
+  return segmentsOfPaths(
+    lines.map((points) => ({
+      points: points.map((point) => ({
+        x:
+          backdrop.xFt +
+          ((point.x * toSource) / Math.max(image.naturalWidth, 1)) * backdrop.widthFt,
+        y:
+          backdrop.yFt +
+          ((point.y * toSource) / Math.max(image.naturalHeight, 1)) * backdrop.lengthFt,
+      })),
+      closed: points.length >= 4,
+    })),
+  );
+}
 
 export function FloorPlanView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -90,6 +128,9 @@ export function FloorPlanView() {
   const groups = useRackStore((s) => s.groups);
   const planBackdrop = useRackStore((s) => s.planBackdrop);
   const backdropRef = useRef<{ image: HTMLImageElement; url: string } | null>(null);
+  const wallGuidesRef = useRef<Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>>(
+    [],
+  );
   const [backdropTick, setBackdropTick] = useState(0);
   const facility = useRackStore((s) => s.facility);
   const selected = useRackStore((s) => s.selectedItems);
@@ -157,11 +198,13 @@ export function FloorPlanView() {
   useEffect(() => {
     if (!planBackdrop) {
       backdropRef.current = null;
+      wallGuidesRef.current = [];
       return;
     }
     const image = new Image();
     image.onload = () => {
       backdropRef.current = { image, url: planBackdrop.dataUrl };
+      wallGuidesRef.current = guidesFromBackdrop(image, planBackdrop);
       setBackdropTick((tick) => tick + 1);
     };
     image.src = planBackdrop.dataUrl;
@@ -241,9 +284,15 @@ export function FloorPlanView() {
   function updateDraftHover(raw: PlanPoint, shiftKey = false) {
     const session = drawRef.current;
     if (!session) return;
-    rawPointerFt.current = raw;
+    let point = raw;
+    if (session.kind === "wall" && wallGuidesRef.current.length > 0) {
+      const reach = Math.max(0.75, (planBackdrop?.widthFt ?? 40) * 0.015);
+      const snapped = snapToGuides({ x: raw.xFt, y: raw.yFt }, wallGuidesRef.current, reach);
+      point = { xFt: snapped.x, yFt: snapped.y };
+    }
+    rawPointerFt.current = point;
     const from = session.points[session.points.length - 1] ?? null;
-    const hover = nextPlanPoint(from, raw, squareRef.current || shiftKey || shiftRef.current);
+    const hover = nextPlanPoint(from, point, squareRef.current || shiftKey || shiftRef.current);
     const next = { ...session, hover };
     drawRef.current = next;
     setDrawSession(next);

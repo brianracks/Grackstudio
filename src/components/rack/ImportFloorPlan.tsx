@@ -9,7 +9,7 @@ import { designFromPlan, designFromProject } from "@/lib/rack/import/apply";
 import { traceRasterPlan } from "@/lib/rack/import/auto-trace";
 import { interpretDrawing, specKey } from "@/lib/rack/import/detect";
 import { applySpecsToGroups, type SpecDocument } from "@/lib/rack/import/documents";
-import { suggestOutline } from "@/lib/rack/import/image-outline";
+import { segmentsOfPaths, snapToGuides, suggestOutline } from "@/lib/rack/import/image-outline";
 import { recognizePlanText } from "@/lib/rack/import/ocr";
 import { parseFloorPlanFile } from "@/lib/rack/import/parse";
 import { parseElevationList } from "@/lib/rack/import/specs";
@@ -127,7 +127,7 @@ export function ImportFloorPlan() {
       <input
         ref={fileRef}
         type="file"
-        accept=".dxf,.pdf,.png,.jpg,.jpeg,.json,application/pdf,application/json,image/png,image/jpeg"
+        accept=".dxf,.pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,.json,application/pdf,application/json,image/png,image/jpeg,image/webp,image/heic,image/heif,image/*"
         className="hidden"
         onChange={(event) => {
           void onFile(event.target.files?.[0]);
@@ -309,7 +309,9 @@ function DrawingBody({
               else patch({ calB: point });
               return;
             }
-            patch({ trace: [...review.trace, point] });
+            const tolerance = Math.max(18, (review.source.image?.widthPx ?? 400) * 0.02);
+            const snapped = snapToGuides(point, segmentsOfPaths(review.source.paths), tolerance);
+            patch({ trace: [...review.trace, snapped] });
           }}
         />
         <p className="text-sm">
@@ -343,9 +345,16 @@ function DrawingBody({
       <div className="space-y-4">
         <section>
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">Walls</h2>
-          {plan.walls.length === 0 ? (
+          {plan.walls.length === 0 && review.source.image ? (
+            <p className="mb-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-foreground">
+              {review.source.paths.length === 0
+                ? "No walls were detected in this image. Choose Trace wall, then tap along the walls on the photo."
+                : "Walls were traced, but they are not measured yet. Set a scale from two points to see their lengths, or keep tapping to add a wall."}
+            </p>
+          ) : null}
+          {plan.walls.length === 0 && !review.source.image ? (
             <p className="text-sm text-muted">No walls yet.</p>
-          ) : (
+          ) : plan.walls.length === 0 ? null : (
             <ul className="space-y-1">
               {plan.walls.map((wall) => (
                 <li key={wall.id}>
@@ -488,6 +497,18 @@ function ImageTools({
           Trace wall
         </Button>
       </div>
+      {review.trace.length >= 2 ? (
+        <p className="text-sm font-semibold">
+          {review.feetPerUnit > 0
+            ? `This wall ${formatPlanLength(
+                Math.hypot(
+                  review.trace[review.trace.length - 1].x - review.trace[review.trace.length - 2].x,
+                  review.trace[review.trace.length - 1].y - review.trace[review.trace.length - 2].y,
+                ) * review.feetPerUnit,
+              )}`
+            : "Set a scale to see this wall’s length."}
+        </p>
+      ) : null}
       {review.tool === "calibrate" ? (
         <>
           {review.source.paths.length > 0 ? (
@@ -866,11 +887,11 @@ function ReviewCanvas({
         const a = mapper({ x: 0, y: 0 });
         const b = mapper({ x: image.widthPx, y: image.heightPx });
         ctx.drawImage(picture, a.x, a.y, b.x - a.x, b.y - a.y);
-        paintVectors(ctx, mapper, plan, review);
+        paintVectors(ctx, mapper, plan, review, source);
       };
       picture.src = image.dataUrl;
     }
-    paintVectors(ctx, mapper, plan, review);
+    paintVectors(ctx, mapper, plan, review, source);
     return () => {
       cancelled = true;
     };
@@ -879,7 +900,7 @@ function ReviewCanvas({
   return (
     <canvas
       ref={ref}
-      className="h-52 w-full touch-none rounded-lg border border-border bg-paper sm:h-64"
+      className="h-72 w-full touch-none rounded-lg border border-border bg-paper sm:h-80"
       onPointerUp={(event) => {
         if (!source.image) return;
         const canvas = ref.current;
@@ -897,9 +918,16 @@ function paintVectors(
   mapper: Mapper,
   plan: InterpretedPlan,
   review: DrawingReview,
+  source: DrawingSource,
 ) {
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
+  if (plan.walls.length === 0) {
+    for (const path of source.paths) {
+      if (!/wall/i.test(path.layer)) continue;
+      strokeChain(ctx, mapper, path.points, path.closed, "#0284c7", 2);
+    }
+  }
   for (const wall of plan.walls) {
     strokeChain(
       ctx,
