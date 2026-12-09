@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { DEMO_GROUPS, DEFAULT_FACILITY } from "./defaults";
 import { pushPast, redoStep, undoStep } from "./design-history";
 import { freshWorkingDesign } from "./fresh-design";
+import { clearOverlayDatabases, newLayoutDesign, scrubPersistedPlanOverlay } from "./new-layout";
 import { evenBeamHeight } from "./beam-height";
 import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
@@ -60,6 +61,8 @@ interface RackState {
   viewReset: number;
   /** Photo or scan sitting under the floor plan for this session only. */
   planBackdrop: PlanBackdrop | null;
+  /** Bumps when New Layout runs so an open import review throws away its scale and trace. */
+  importEpoch: number;
   undoStack: DesignDoc[];
   redoStack: DesignDoc[];
   /** Design snapshot taken at the start of a drag. Null when no drag is open. */
@@ -116,6 +119,7 @@ interface RackActions {
   /** One history step for a reviewed floor-plan import. */
   applyImportedLayout: (next: AppliedImport) => void;
   resetDemo: () => void;
+  startNewLayout: () => void;
   updatePartNumber: (groupId: string, key: PartKey, val: string) => void;
   updateUnitPrice: (groupId: string, key: PartKey, val: number) => void;
   addManualBomLine: () => void;
@@ -260,6 +264,7 @@ export const useRackStore = create<RackStore>()(
       ...freshWorkingDesign(),
       viewReset: 0,
       planBackdrop: null,
+      importEpoch: 0,
       cleanFingerprint: null,
       undoStack: [],
       redoStack: [],
@@ -910,11 +915,37 @@ export const useRackStore = create<RackStore>()(
       },
 
       resetDemo: () => {
-        setDesign({
+        set({
           ...freshWorkingDesign(),
+          facility: {
+            ...DEFAULT_FACILITY,
+            outline: null,
+            interiorWalls: [],
+          },
           viewReset: get().viewReset + 1,
+          planBackdrop: null,
+          selectedItems: [],
+          undoStack: [],
+          redoStack: [],
+          dragOrigin: null,
         });
         set({ cleanFingerprint: designFingerprint(get().getSnapshot()) });
+        clearPlanOverlayStorage();
+      },
+
+      startNewLayout: () => {
+        const next = newLayoutDesign();
+        set({
+          ...next,
+          viewReset: get().viewReset + 1,
+          planBackdrop: null,
+          importEpoch: get().importEpoch + 1,
+          undoStack: [],
+          redoStack: [],
+          dragOrigin: null,
+        });
+        set({ cleanFingerprint: designFingerprint(get().getSnapshot()) });
+        clearPlanOverlayStorage();
       },
 
       updatePartNumber: (groupId, key, val) =>
@@ -1134,6 +1165,7 @@ export const useRackStore = create<RackStore>()(
           redoStack: [],
           dragOrigin: null,
           planBackdrop: null,
+          importEpoch: 0,
         };
       },
       version: 1,
@@ -1161,6 +1193,15 @@ export const useRackStore = create<RackStore>()(
     },
   ),
 );
+
+function clearPlanOverlayStorage() {
+  try {
+    if (typeof localStorage !== "undefined") scrubPersistedPlanOverlay(localStorage);
+  } catch {
+    /* private mode */
+  }
+  clearOverlayDatabases();
+}
 
 export function useActiveGroup(): ConfigGroup {
   return useRackStore((s) => {

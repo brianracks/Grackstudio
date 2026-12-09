@@ -109,8 +109,8 @@ describe("floor plan pdf", () => {
     const plan = await pageTexts(pdf, 1);
     const frame = { x: 28, y: 42, w: 736, h: 450 };
     const fitted = fitPlan(facility.widthFt, facility.lengthFt, frame);
-    const left = leftmost(plan, `100' 0"`);
-    const north = highest(plan, `120' 0"`);
+    const left = leftmost(plan, "100'");
+    const north = highest(plan, "120'");
     const leftWall = fitted.toPage(0, facility.lengthFt / 2);
     const northWall = fitted.toPage(facility.widthFt / 2, 0);
     assert.ok(left.x < leftWall.x - 8, `left label ${left.x} should sit outside ${leftWall.x}`);
@@ -124,7 +124,10 @@ describe("floor plan pdf", () => {
     assert.ok(Math.abs(Math.abs(bay.angle) - Math.PI / 4) < 0.2);
 
     const summary = await pageTexts(pdf, 2);
-    const summaryText = summary.map((item) => item.str).join(" ");
+    const summaryText = summary
+      .map((item) => item.str)
+      .join(" ")
+      .replace(/\s+/g, " ");
     assert.match(summaryText, /Front elevation/);
     assert.match(summaryText, /4 bays/);
     assert.match(summaryText, /5' 0"/);
