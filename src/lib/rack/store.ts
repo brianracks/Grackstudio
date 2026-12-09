@@ -7,6 +7,7 @@ import { evenBeamHeight } from "./beam-height";
 import { buildFeature, sanitizeBuildingFeatures, snapFeatureToWall } from "./building-features";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
+import { sameFloorPlanItem } from "./lasso";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { refreshPartNumbers } from "./part-numbers";
@@ -18,6 +19,7 @@ import type {
   DigitizedSpecs,
   Facility,
   FloorPlanItem,
+  InteriorWall,
   ManDoorSize,
   Manufacturer,
   MeasurementsMode,
@@ -192,6 +194,7 @@ function getItemPos(
   safety: SafetyElement[],
   features: BuildingFeature[],
   item: FloorPlanItem,
+  walls: InteriorWall[] = [],
 ): { xFt: number; yFt: number } | null {
   if (item.type === "rack") {
     const row = groups[item.groupIndex]?.rowLayouts[item.rowIndex];
@@ -200,6 +203,10 @@ function getItemPos(
   if (item.type === "safety") {
     const el = safety[item.safetyIndex];
     return el ? { xFt: el.xFt, yFt: el.yFt } : null;
+  }
+  if (item.type === "wall") {
+    const origin = walls.find((wall) => wall.id === item.wallId)?.points[0];
+    return origin ? { xFt: origin.xFt, yFt: origin.yFt } : null;
   }
   const feature = features.find((entry) => entry.id === item.featureId);
   return feature ? { xFt: feature.xFt, yFt: feature.yFt } : null;
@@ -428,36 +435,10 @@ export const useRackStore = create<RackStore>()(
 
       toggleSelectedItem: (item) => {
         const { selectedItems } = get();
-        const exists = selectedItems.some(
-          (s) =>
-            (s.type === "rack" &&
-              item.type === "rack" &&
-              s.groupIndex === item.groupIndex &&
-              s.rowIndex === item.rowIndex) ||
-            (s.type === "safety" &&
-              item.type === "safety" &&
-              s.safetyIndex === item.safetyIndex) ||
-            (s.type === "feature" &&
-              item.type === "feature" &&
-              s.featureId === item.featureId),
-        );
+        const exists = selectedItems.some((entry) => sameFloorPlanItem(entry, item));
         set({
           selectedItems: exists
-            ? selectedItems.filter(
-                (s) =>
-                  !(
-                    (s.type === "rack" &&
-                      item.type === "rack" &&
-                      s.groupIndex === item.groupIndex &&
-                      s.rowIndex === item.rowIndex) ||
-                    (s.type === "safety" &&
-                      item.type === "safety" &&
-                      s.safetyIndex === item.safetyIndex) ||
-                    (s.type === "feature" &&
-                      item.type === "feature" &&
-                      s.featureId === item.featureId)
-                  ),
-              )
+            ? selectedItems.filter((entry) => !sameFloorPlanItem(entry, item))
             : [...selectedItems, item],
         });
       },
@@ -471,6 +452,8 @@ export const useRackStore = create<RackStore>()(
         let nextGroups = groups;
         let nextSafety = safetyElements;
         let nextFeatures = buildingFeatures;
+        let nextWalls = facility.interiorWalls ?? [];
+        let wallsMoved = false;
         for (const { item, xFt, yFt } of updates) {
           const nx = clamp(xFt, -40, maxX);
           const ny = clamp(yFt, -40, maxY);
@@ -488,6 +471,21 @@ export const useRackStore = create<RackStore>()(
             nextSafety = nextSafety.map((el, i) =>
               i === item.safetyIndex ? { ...el, xFt: nx, yFt: ny } : el,
             );
+          } else if (item.type === "wall") {
+            nextWalls = nextWalls.map((wall) => {
+              if (wall.id !== item.wallId || wall.points.length === 0) return wall;
+              const dx = nx - wall.points[0].xFt;
+              const dy = ny - wall.points[0].yFt;
+              if (dx === 0 && dy === 0) return wall;
+              wallsMoved = true;
+              return {
+                ...wall,
+                points: wall.points.map((point) => ({
+                  xFt: point.xFt + dx,
+                  yFt: point.yFt + dy,
+                })),
+              };
+            });
           } else {
             nextFeatures = nextFeatures.map((feature) => {
               if (feature.id !== item.featureId) return feature;
@@ -496,7 +494,12 @@ export const useRackStore = create<RackStore>()(
             });
           }
         }
-        setDesign({ groups: nextGroups, safetyElements: nextSafety, buildingFeatures: nextFeatures });
+        setDesign({
+          groups: nextGroups,
+          safetyElements: nextSafety,
+          buildingFeatures: nextFeatures,
+          ...(wallsMoved ? { facility: { ...facility, interiorWalls: nextWalls } } : {}),
+        });
       },
 
       nudgeSelected: (dxFt, dyFt) => {
@@ -506,7 +509,13 @@ export const useRackStore = create<RackStore>()(
         const maxY = facility.lengthFt + 40;
         const updates = selectedItems
           .map((item) => {
-            const pos = getItemPos(groups, safetyElements, buildingFeatures, item);
+            const pos = getItemPos(
+              groups,
+              safetyElements,
+              buildingFeatures,
+              item,
+              facility.interiorWalls ?? [],
+            );
             if (!pos) return null;
             return {
               item,
@@ -521,6 +530,7 @@ export const useRackStore = create<RackStore>()(
       rotateSelected: (angleDeg = 45) => {
         const { selectedItems, groups, safetyElements, buildingFeatures } = get();
         if (selectedItems.length === 0) return;
+        if (selectedItems.every((item) => item.type === "wall")) return;
         let nextGroups = groups;
         let nextSafety = safetyElements;
         let nextFeatures = buildingFeatures;
@@ -543,7 +553,7 @@ export const useRackStore = create<RackStore>()(
                 ? { ...el, rotation: (el.rotation + angleDeg + 360) % 360 }
                 : el,
             );
-          } else {
+          } else if (item.type === "feature") {
             nextFeatures = nextFeatures.map((feature) =>
               feature.id === item.featureId
                 ? { ...feature, rotation: (feature.rotation + 90) % 360 }
@@ -595,10 +605,27 @@ export const useRackStore = create<RackStore>()(
           return { ...g, numRows: rowLayouts.length, rowLayouts };
         });
 
+        const wallIds = new Set(
+          selectedItems
+            .filter((item): item is Extract<FloorPlanItem, { type: "wall" }> => item.type === "wall")
+            .map((item) => item.wallId),
+        );
+        const racksRemoved = rackByGroup.size > 0;
+
         setDesign({
-          groups: layout(nextGroups, facility.aisleWidthFt),
+          groups: racksRemoved ? layout(nextGroups, facility.aisleWidthFt) : groups,
           safetyElements: nextSafety,
           buildingFeatures: nextFeatures,
+          ...(wallIds.size > 0
+            ? {
+                facility: {
+                  ...facility,
+                  interiorWalls: (facility.interiorWalls ?? []).filter(
+                    (wall) => !wallIds.has(wall.id),
+                  ),
+                },
+              }
+            : {}),
           selectedItems: [],
         });
       },
