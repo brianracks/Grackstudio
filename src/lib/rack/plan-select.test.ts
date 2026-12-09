@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEMO_GROUPS } from "./defaults.ts";
-import {
-  floorPlanPointerAction,
-  itemsInLasso,
-  mergeFloorPlanSelection,
-  pointInPolygon,
-} from "./lasso.ts";
+import { floorPlanPointerAction, itemsInBox, mergeFloorPlanSelection } from "./plan-select.ts";
 import type { BuildingFeature, ConfigGroup, SafetyElement } from "./types.ts";
 
 const group: ConfigGroup = {
@@ -67,15 +62,10 @@ const outside: BuildingFeature = {
   size: 12,
 };
 
-const loop = [
-  { xFt: 0, yFt: 0 },
-  { xFt: 65, yFt: 0 },
-  { xFt: 65, yFt: 85 },
-  { xFt: 0, yFt: 85 },
-];
+const box = { minX: 0, minY: 0, maxX: 65, maxY: 85 };
 
 describe("desktop floor-plan pointer", () => {
-  it("pans on a mouse left button and lassos on the right button", () => {
+  it("pans on a mouse left button and box-selects on the right button", () => {
     assert.equal(
       floorPlanPointerAction({
         pointerType: "mouse",
@@ -94,7 +84,7 @@ describe("desktop floor-plan pointer", () => {
         drawing: false,
         activePointers: 1,
       }),
-      "lasso",
+      "box",
     );
     assert.equal(
       floorPlanPointerAction({
@@ -104,7 +94,7 @@ describe("desktop floor-plan pointer", () => {
         drawing: false,
         activePointers: 1,
       }),
-      "lasso",
+      "box",
     );
   });
 
@@ -162,15 +152,10 @@ describe("desktop floor-plan pointer", () => {
   });
 });
 
-describe("lasso selection", () => {
-  it("keeps a point inside a freeform loop", () => {
-    assert.equal(pointInPolygon(10, 10, loop.map((point) => ({ x: point.xFt, y: point.yFt }))), true);
-    assert.equal(pointInPolygon(90, 90, loop.map((point) => ({ x: point.xFt, y: point.yFt }))), false);
-  });
-
-  it("selects racks, rails, bollards, features, and walls inside the loop", () => {
-    const hits = itemsInLasso(
-      loop,
+describe("box selection", () => {
+  it("selects racks, rails, bollards, features, and walls inside the rectangle", () => {
+    const hits = itemsInBox(
+      box,
       [group],
       safety,
       [column, outside],
@@ -218,7 +203,7 @@ describe("lasso selection", () => {
     ]);
   });
 
-  it("adds lasso hits without dropping the current selection", () => {
+  it("adds box hits without dropping the current selection", () => {
     const merged = mergeFloorPlanSelection(
       [{ type: "feature", featureId: "kept" }],
       [

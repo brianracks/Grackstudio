@@ -10,22 +10,17 @@ import type {
   SafetyElement,
 } from "./types.ts";
 
-export interface LassoPoint {
-  x: number;
-  y: number;
-}
-
 export type FloorPlanPointerAction =
   | "ignore"
   | "draw"
   | "pinch"
   | "pan"
-  | "lasso"
+  | "box"
   | "mouse-primary"
   | "touch-primary";
 
 /**
- * Desktop mouse uses left-drag to pan and right-drag to lasso.
+ * Desktop mouse uses left-drag to pan and right-drag to box-select.
  * Touch, pen, and wall-drawing keep the gestures they already had.
  */
 export function floorPlanPointerAction(input: {
@@ -37,7 +32,7 @@ export function floorPlanPointerAction(input: {
 }): FloorPlanPointerAction {
   const mouse = input.pointerType === "mouse";
   if (input.button === 2) {
-    if (mouse && !input.drawing) return "lasso";
+    if (mouse && !input.drawing) return "box";
     return "ignore";
   }
   if (input.button !== 0 && input.button !== 1) return "ignore";
@@ -82,45 +77,11 @@ export function mergeFloorPlanSelection(
   return merged;
 }
 
-/** Even-odd hit test, matching the lasso fill. */
-export function pointInPolygon(x: number, y: number, polygon: LassoPoint[]): boolean {
-  if (polygon.length < 3) return false;
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[i];
-    const b = polygon[j];
-    const crosses = a.y > y !== b.y > y;
-    if (!crosses) continue;
-    const xAtY = ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x;
-    if (x < xAtY) inside = !inside;
-  }
-  return inside;
-}
-
-function orient(a: LassoPoint, b: LassoPoint, c: LassoPoint): number {
-  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-}
-
-function onSegment(a: LassoPoint, b: LassoPoint, c: LassoPoint): boolean {
-  const slop = 1e-9;
-  return (
-    Math.min(a.x, b.x) - slop <= c.x &&
-    c.x <= Math.max(a.x, b.x) + slop &&
-    Math.min(a.y, b.y) - slop <= c.y &&
-    c.y <= Math.max(a.y, b.y) + slop
-  );
-}
-
-function segmentsIntersect(a: LassoPoint, b: LassoPoint, c: LassoPoint, d: LassoPoint): boolean {
-  const o1 = orient(a, b, c);
-  const o2 = orient(a, b, d);
-  const o3 = orient(c, d, a);
-  const o4 = orient(c, d, b);
-  if (o1 === 0 && onSegment(a, b, c)) return true;
-  if (o2 === 0 && onSegment(a, b, d)) return true;
-  if (o3 === 0 && onSegment(c, d, a)) return true;
-  if (o4 === 0 && onSegment(c, d, b)) return true;
-  return o1 > 0 !== o2 > 0 && o3 > 0 !== o4 > 0;
+export interface SelectionRect {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
 }
 
 interface Bounds {
@@ -128,17 +89,9 @@ interface Bounds {
   maxX: number;
   minY: number;
   maxY: number;
-  cX: number;
-  cY: number;
 }
 
-function rotatedAabb(
-  cx: number,
-  cy: number,
-  w: number,
-  d: number,
-  rotationDeg: number,
-): Bounds {
+function rotatedAabb(cx: number, cy: number, w: number, d: number, rotationDeg: number): Bounds {
   const rad = (rotationDeg * Math.PI) / 180;
   const hw = w / 2;
   const hd = d / 2;
@@ -160,56 +113,82 @@ function rotatedAabb(
     minY = Math.min(minY, y);
     maxY = Math.max(maxY, y);
   }
-  return { minX, maxX, minY, maxY, cX: cx, cY: cy };
+  return { minX, maxX, minY, maxY };
 }
 
-function boundsHitPolygon(box: Bounds, polygon: LassoPoint[]): boolean {
-  const corners: LassoPoint[] = [
-    { x: box.minX, y: box.minY },
-    { x: box.maxX, y: box.minY },
-    { x: box.maxX, y: box.maxY },
-    { x: box.minX, y: box.maxY },
-  ];
-  if (pointInPolygon(box.cX, box.cY, polygon)) return true;
-  if (corners.some((corner) => pointInPolygon(corner.x, corner.y, polygon))) return true;
-  if (
-    polygon.some(
-      (point) =>
-        point.x >= box.minX && point.x <= box.maxX && point.y >= box.minY && point.y <= box.maxY,
-    )
-  ) {
-    return true;
-  }
-  const edges: Array<[LassoPoint, LassoPoint]> = [
-    [corners[0], corners[1]],
-    [corners[1], corners[2]],
-    [corners[2], corners[3]],
-    [corners[3], corners[0]],
-  ];
-  for (let i = 0; i < polygon.length; i++) {
-    const a = polygon[i];
-    const b = polygon[(i + 1) % polygon.length];
-    for (const [c, d] of edges) {
-      if (segmentsIntersect(a, b, c, d)) return true;
-    }
-  }
-  return false;
+function boundsOverlap(box: Bounds, rect: SelectionRect): boolean {
+  return box.minX < rect.maxX && box.maxX > rect.minX && box.minY < rect.maxY && box.maxY > rect.minY;
 }
 
-function chainHitsPolygon(points: PlanPoint[], polygon: LassoPoint[]): boolean {
-  const chain = points.map((point) => ({ x: point.xFt, y: point.yFt }));
-  if (chain.some((point) => pointInPolygon(point.x, point.y, polygon))) return true;
-  for (let i = 1; i < chain.length; i++) {
-    const a = chain[i - 1];
-    const b = chain[i];
-    if (pointInPolygon((a.x + b.x) / 2, (a.y + b.y) / 2, polygon)) return true;
-    for (let j = 0; j < polygon.length; j++) {
-      const c = polygon[j];
-      const d = polygon[(j + 1) % polygon.length];
-      if (segmentsIntersect(a, b, c, d)) return true;
-    }
-  }
-  return false;
+function pointInRect(x: number, y: number, rect: SelectionRect): boolean {
+  return x >= rect.minX && x <= rect.maxX && y >= rect.minY && y <= rect.maxY;
+}
+
+function orient(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+function onSegment(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): boolean {
+  const slop = 1e-9;
+  return (
+    Math.min(ax, bx) - slop <= cx &&
+    cx <= Math.max(ax, bx) + slop &&
+    Math.min(ay, by) - slop <= cy &&
+    cy <= Math.max(ay, by) + slop
+  );
+}
+
+function segmentsIntersect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const o1 = orient(ax, ay, bx, by, cx, cy);
+  const o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay);
+  const o4 = orient(cx, cy, dx, dy, bx, by);
+  if (o1 === 0 && onSegment(ax, ay, bx, by, cx, cy)) return true;
+  if (o2 === 0 && onSegment(ax, ay, bx, by, dx, dy)) return true;
+  if (o3 === 0 && onSegment(cx, cy, dx, dy, ax, ay)) return true;
+  if (o4 === 0 && onSegment(cx, cy, dx, dy, bx, by)) return true;
+  return o1 > 0 !== o2 > 0 && o3 > 0 !== o4 > 0;
+}
+
+function segmentHitsRect(a: PlanPoint, b: PlanPoint, rect: SelectionRect): boolean {
+  if (pointInRect(a.xFt, a.yFt, rect) || pointInRect(b.xFt, b.yFt, rect)) return true;
+  const edges: Array<[PlanPoint, PlanPoint]> = [
+    [
+      { xFt: rect.minX, yFt: rect.minY },
+      { xFt: rect.maxX, yFt: rect.minY },
+    ],
+    [
+      { xFt: rect.maxX, yFt: rect.minY },
+      { xFt: rect.maxX, yFt: rect.maxY },
+    ],
+    [
+      { xFt: rect.maxX, yFt: rect.maxY },
+      { xFt: rect.minX, yFt: rect.maxY },
+    ],
+    [
+      { xFt: rect.minX, yFt: rect.maxY },
+      { xFt: rect.minX, yFt: rect.minY },
+    ],
+  ];
+  return edges.some(([c, d]) =>
+    segmentsIntersect(a.xFt, a.yFt, b.xFt, b.yFt, c.xFt, c.yFt, d.xFt, d.yFt),
+  );
 }
 
 function itemBounds(
@@ -244,36 +223,31 @@ function itemBounds(
     const metrics = featureMetrics(feature);
     items.push({
       item: { type: "feature", featureId: feature.id },
-      box: rotatedAabb(
-        feature.xFt,
-        feature.yFt,
-        metrics.widthFt,
-        metrics.depthFt,
-        feature.rotation || 0,
-      ),
+      box: rotatedAabb(feature.xFt, feature.yFt, metrics.widthFt, metrics.depthFt, feature.rotation || 0),
     });
   }
   return items;
 }
 
-/** Objects whose footprint meets the lasso: racks, rails, bollards, features, and walls. */
-export function itemsInLasso(
-  polygonFt: PlanPoint[],
+/** Racks, rails, bollards, features, and walls whose footprint meets the rectangle. */
+export function itemsInBox(
+  rect: SelectionRect,
   groups: ConfigGroup[],
   safety: SafetyElement[],
   features: BuildingFeature[] = [],
   walls: InteriorWall[] = [],
 ): FloorPlanItem[] {
-  if (polygonFt.length < 3) return [];
-  const polygon = polygonFt.map((point) => ({ x: point.xFt, y: point.yFt }));
+  if (!(rect.maxX > rect.minX) || !(rect.maxY > rect.minY)) return [];
   const hits = itemBounds(groups, safety, features)
-    .filter((entry) => boundsHitPolygon(entry.box, polygon))
+    .filter((entry) => boundsOverlap(entry.box, rect))
     .map((entry) => entry.item);
   for (const wall of walls) {
     if (wall.points.length < 2) continue;
-    if (chainHitsPolygon(wall.points, polygon)) {
-      hits.push({ type: "wall", wallId: wall.id });
-    }
+    const crosses = wall.points.some((point, index) => {
+      if (index === 0) return pointInRect(point.xFt, point.yFt, rect);
+      return segmentHitsRect(wall.points[index - 1], point, rect);
+    });
+    if (crosses) hits.push({ type: "wall", wallId: wall.id });
   }
   return hits;
 }
