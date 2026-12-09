@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  alongAxisAngle,
   formatPlanLength,
   hitInteriorWall,
   nextPlanPoint,
   outwardPlanNormal,
+  planDimensionOffsetPx,
   readableSegmentAngle,
   rebasePlanPoints,
   sanitizeFacility,
   sanitizeOutline,
+  segmentLabelPose,
   snapPlanAxis,
 } from "./plan-draw.ts";
 import type { Facility } from "./types.ts";
@@ -48,6 +51,24 @@ describe("floor plan drawing", () => {
   it("formats a segment in feet and inches", () => {
     assert.equal(formatPlanLength(12), "12'-0\"");
     assert.equal(formatPlanLength(12.5), "12'-6\"");
+  });
+
+  it("places a wall label outside the wall, rotated to follow it", () => {
+    const inside = { xFt: 50, yFt: 40 };
+    const top = segmentLabelPose({ xFt: 0, yFt: 0 }, { xFt: 120, yFt: 0 }, inside, 4.5);
+    assert.ok(top);
+    assert.equal(top.text, "120'-0\"");
+    assert.ok(Math.abs(top.angleRad) < 1e-9);
+    assert.ok(top.normal.y < 0);
+    assert.equal(top.offsetPx, planDimensionOffsetPx(top.fontPx));
+    const side = segmentLabelPose({ xFt: 0, yFt: 100 }, { xFt: 0, yFt: 0 }, inside, 4.5);
+    assert.ok(side);
+    assert.equal(side.text, "100'-0\"");
+    assert.ok(Math.abs(side.angleRad - Math.PI / 2) < 1e-6);
+    assert.ok(side.normal.x < 0);
+    assert.ok(Math.abs(alongAxisAngle(0)) < 1e-9);
+    assert.ok(Math.abs(alongAxisAngle(90) - Math.PI / 2) < 1e-6);
+    assert.ok(Math.abs(alongAxisAngle(180)) < 1e-6);
   });
 
   it("keeps a wall length label upright and outside the building", () => {
@@ -97,7 +118,19 @@ describe("floor plan drawing", () => {
     );
     assert.equal(id, "w1");
     assert.equal(
-      hitInteriorWall({ xFt: 10, yFt: 9 }, [{ id: "w1", points: [{ xFt: 0, yFt: 5 }, { xFt: 20, yFt: 5 }] }], 1.25),
+      hitInteriorWall(
+        { xFt: 10, yFt: 9 },
+        [
+          {
+            id: "w1",
+            points: [
+              { xFt: 0, yFt: 5 },
+              { xFt: 20, yFt: 5 },
+            ],
+          },
+        ],
+        1.25,
+      ),
       null,
     );
   });

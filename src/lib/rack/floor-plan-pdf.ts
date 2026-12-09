@@ -1,9 +1,16 @@
 import { jsPDF } from "jspdf";
-import { FEATURE_TITLES, featureBodyCorners, featureClearanceCorners } from "./building-features.ts";
-import { rowFootprint } from "./geometry.ts";
+import {
+  FEATURE_TITLES,
+  featureBodyCorners,
+  featureClearanceCorners,
+  featureMetrics,
+} from "./building-features.ts";
 import { guardRailPath } from "./guard-rail.ts";
 import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
-import { formatPlanLength, outwardPlanNormal, planCentroid, readableSegmentAngle } from "./plan-draw.ts";
+import { drawRotatedLabel } from "./pdf-label.ts";
+import { drawRackElevations } from "./pdf-elevation.ts";
+import { formatPlanLength, planCentroid, segmentLabelPose } from "./plan-draw.ts";
+import { rackEndBars, rackRunPlan } from "./rack-plan.ts";
 import type {
   BuildingFeature,
   ConfigGroup,
@@ -82,7 +89,6 @@ export function statedScale(pointsPerFoot: number): string {
 
 function niceBarFeet(pointsPerFoot: number): number {
   const target = 90;
-  const raw = target / pointsPerFoot;
   const steps = [5, 10, 20, 25, 50, 100];
   return steps.reduce((best, step) =>
     Math.abs(step * pointsPerFoot - target) < Math.abs(best * pointsPerFoot - target) ? step : best,
@@ -92,7 +98,12 @@ function niceBarFeet(pointsPerFoot: number): number {
 type Rgb = [number, number, number];
 
 export function buildFloorPlanPdf(input: FloorPlanPdfInput): jsPDF {
-  const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "letter", compress: false });
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "pt",
+    format: "letter",
+    compress: false,
+  });
   doc.setProperties({
     title: input.name.trim() || "Floor plan",
     creator: "RackCraft Pro",
@@ -105,24 +116,37 @@ export function buildFloorPlanPdf(input: FloorPlanPdfInput): jsPDF {
       manualBomLines: input.manualBomLines ?? [],
     }),
   });
-  const frame = { x: MARGIN, y: MARGIN, w: PAGE_W - MARGIN * 2, h: PAGE_H - MARGIN * 2 - BAND_H };
+  // Extra room above and below the building so wall-length tags sit outside the walls
+  // and clear the title band, the same way the on-screen plan keeps them off the line.
+  const frame = {
+    x: MARGIN,
+    y: MARGIN + 14,
+    w: PAGE_W - MARGIN * 2,
+    h: PAGE_H - MARGIN * 2 - BAND_H - 28,
+  };
   const { facility } = input;
   const { scale, toPage } = fitPlan(facility.widthFt, facility.lengthFt, frame);
   const inside = { xFt: facility.widthFt / 2, yFt: facility.lengthFt / 2 };
 
-  doc.setFillColor(248, 250, 252);
+  doc.setFillColor(232, 238, 244);
   doc.rect(0, 0, PAGE_W, PAGE_H, "F");
 
   drawGrid(doc, toPage, facility, scale);
-  drawBoundary(doc, toPage, facility, inside);
+  drawBoundary(doc, toPage, facility);
   drawRacks(doc, toPage, input.groups, scale);
   drawSafety(doc, toPage, input.safety);
-  drawFeatures(doc, toPage, input.features, inside);
+  drawFeatures(doc, toPage, input.features, scale);
+  drawWallLabels(doc, toPage, facility, scale, inside);
   drawNorthArrow(doc, PAGE_W - MARGIN - 28, MARGIN + 8);
   drawTitleBand(doc, input, scale);
 
   doc.addPage("letter", "landscape");
-  drawSummaryPage(doc, input);
+  const summaryY = drawSummaryPage(doc, input);
+  drawRackElevations(doc, input.groups, summaryY + 16, {
+    width: PAGE_W,
+    height: PAGE_H,
+    margin: MARGIN,
+  });
   return doc;
 }
 
@@ -136,9 +160,9 @@ function drawGrid(
   facility: Facility,
   scale: number,
 ) {
-  if (scale < 2.2) return;
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.4);
+  if (scale * 10 <= 6) return;
+  doc.setDrawColor(213, 221, 230);
+  doc.setLineWidth(0.75);
   for (let x = 0; x <= facility.widthFt; x += 10) {
     const a = toPage(x, 0);
     const b = toPage(x, facility.lengthFt);
@@ -155,7 +179,6 @@ function drawBoundary(
   doc: jsPDF,
   toPage: (xFt: number, yFt: number) => { x: number; y: number },
   facility: Facility,
-  inside: PlanPoint,
 ) {
   const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
   const corners: PlanPoint[] = outline ?? [
@@ -165,16 +188,49 @@ function drawBoundary(
     { xFt: 0, yFt: facility.lengthFt },
   ];
   doc.setDrawColor(2, 132, 199);
-  doc.setLineWidth(1.6);
+  doc.setLineWidth(2.4);
+  doc.setLineCap("round");
+  doc.setLineJoin("round");
   strokeClosed(doc, toPage, corners);
-  const anchor = outline ? planCentroid(outline) : inside;
-  labelChain(doc, toPage, corners, true, anchor);
 
   for (const wall of facility.interiorWalls ?? []) {
-    doc.setDrawColor(107, 114, 128);
-    doc.setLineWidth(1.15);
+    doc.setDrawColor(156, 163, 175);
+    doc.setLineWidth(1.7);
     strokeOpen(doc, toPage, wall.points);
-    labelChain(doc, toPage, wall.points, false, inside);
+    doc.setFillColor(156, 163, 175);
+    for (const point of wall.points) {
+      const at = toPage(point.xFt, point.yFt);
+      doc.circle(at.x, at.y, 2.4, "F");
+    }
+  }
+  doc.setLineCap("butt");
+  doc.setLineJoin("miter");
+}
+
+function parseHex(color: string): Rgb {
+  const match = /^#?([0-9a-f]{6})$/i.exec(color.trim());
+  if (!match) return [45, 138, 78];
+  const n = Number.parseInt(match[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function paintPagePolygon(
+  doc: jsPDF,
+  points: Array<{ x: number; y: number }>,
+  mode: "F" | "S" | "FD",
+) {
+  if (points.length < 3) return;
+  doc.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) doc.lineTo(points[i].x, points[i].y);
+  doc.close();
+  if (mode === "F") doc.fill();
+  else if (mode === "S") doc.stroke();
+  else {
+    doc.fill();
+    doc.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) doc.lineTo(points[i].x, points[i].y);
+    doc.close();
+    doc.stroke();
   }
 }
 
@@ -184,47 +240,59 @@ function drawRacks(
   groups: ConfigGroup[],
   scale: number,
 ) {
+  doc.setLineCap("butt");
+  doc.setLineJoin("miter");
   for (const group of groups) {
     if (group.visibleInFloorPlan === false) continue;
-    const { lengthFt, depthFt } = rowFootprint(group);
-    const mult = Math.max(1, Math.min(4, group.rowMultiplicity || (group.isDoubleRow ? 2 : 1)));
-    const frameDepth = group.uprightDepth / 12;
-    const flue = (group.rowSpacerLength || 12) / 12;
+    const [r, g, b] = parseHex(group.colorAccent || "#2d8a4e");
     for (const row of group.rowLayouts) {
-      const cx = row.xFt + lengthFt / 2;
-      const cy = row.yFt + depthFt / 2;
-      doc.setDrawColor(45, 138, 78);
+      const run = rackRunPlan(group, row);
+      doc.setDrawColor(r, g, b);
       doc.setFillColor(226, 232, 240);
-      doc.setLineWidth(0.8);
-      for (let s = 0; s < mult; s++) {
-        const top = row.yFt + s * (frameDepth + flue);
-        for (let b = 0; b < group.baysPerRow; b++) {
-          const left = row.xFt + (b * lengthFt) / group.baysPerRow;
-          const bayW = lengthFt / group.baysPerRow;
-          const corners = rotatedRect(left + bayW / 2, top + frameDepth / 2, bayW, frameDepth, row.rotation || 0);
-          fillClosed(doc, toPage, corners);
-          strokeClosed(doc, toPage, corners);
-          if (scale > 3) {
-            const at = toPage(left + bayW / 2, top + frameDepth / 2);
-            const side = mult > 1 ? `${row.id}${"ABCD"[s] ?? ""}` : row.id;
-            textAt(doc, at.x, at.y, `${group.id}-${side}-B${b + 1}`, row.rotation || 0, 6);
-          }
+      doc.setLineWidth(1.35);
+      for (const bay of run.bays) {
+        paintPagePolygon(
+          doc,
+          bay.corners.map((point) => toPage(point.xFt, point.yFt)),
+          "FD",
+        );
+      }
+      if (run.flueTies.length > 0) {
+        doc.setDrawColor(100, 116, 139);
+        doc.setLineWidth(1.25);
+        for (const [from, to] of run.flueTies) {
+          const a = toPage(from.xFt, from.yFt);
+          const b = toPage(to.xFt, to.yFt);
+          doc.line(a.x, a.y, b.x, b.y);
         }
       }
       if (group.hasEndProtectors) {
-        doc.setDrawColor(202, 138, 4);
-        doc.setLineWidth(2);
-        const left = rotatedRect(row.xFt, cy, 0.35, depthFt, row.rotation || 0);
-        const right = rotatedRect(row.xFt + lengthFt, cy, 0.35, depthFt, row.rotation || 0);
-        strokeClosed(doc, toPage, left);
-        strokeClosed(doc, toPage, right);
-      }
-      if (group.hasColumnProtectors) {
         doc.setFillColor(234, 179, 8);
-        for (const corner of rotatedRect(cx, cy, lengthFt, depthFt, row.rotation || 0)) {
-          const at = toPage(corner.xFt, corner.yFt);
-          doc.rect(at.x - 2.2, at.y - 2.2, 4.4, 4.4, "F");
+        doc.setDrawColor(202, 138, 4);
+        doc.setLineWidth(1.1);
+        for (const bar of rackEndBars(group, row, scale)) {
+          paintPagePolygon(
+            doc,
+            bar.map((point) => toPage(point.xFt, point.yFt)),
+            "FD",
+          );
         }
+      }
+      for (const bay of run.bays) {
+        const widthPt = bay.widthFt * scale;
+        if (widthPt <= 28) continue;
+        let size = 8;
+        doc.setFont("courier", "bold");
+        doc.setFontSize(size);
+        let textW = doc.getTextWidth(bay.label);
+        while (textW > widthPt - 2 && size > 6) {
+          size -= 0.5;
+          doc.setFontSize(size);
+          textW = doc.getTextWidth(bay.label);
+        }
+        if (textW > widthPt + 1) continue;
+        const at = toPage(bay.center.xFt, bay.center.yFt);
+        drawRotatedLabel(doc, at, bay.label, bay.labelAngleRad, size, false);
       }
     }
   }
@@ -241,7 +309,7 @@ function drawSafety(
       doc.setFillColor(234, 179, 8);
       doc.setDrawColor(15, 23, 32);
       doc.circle(at.x, at.y, 4, "FD");
-      textAt(doc, at.x, at.y - 9, "BOLLARD", 0, 6);
+      inkLabel(doc, at.x, at.y - 9, "BOLLARD", 7);
       continue;
     }
     const path = guardRailPath(el);
@@ -260,7 +328,7 @@ function drawSafety(
     if (path.segments[0]) {
       const seg = path.segments[0];
       const mid = toPage((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2);
-      textAt(doc, mid.x, mid.y - 8, el.type === "guard_rail_double" ? "DGR" : "SGR", seg.headingDeg, 6);
+      inkLabel(doc, mid.x, mid.y - 8, el.type === "guard_rail_double" ? "DGR" : "SGR", 7);
     }
   }
 }
@@ -269,7 +337,7 @@ function drawFeatures(
   doc: jsPDF,
   toPage: (xFt: number, yFt: number) => { x: number; y: number },
   features: BuildingFeature[],
-  inside: PlanPoint,
+  scale: number,
 ) {
   for (const feature of features) {
     const zone = featureClearanceCorners(feature);
@@ -288,20 +356,22 @@ function drawFeatures(
     fillClosed(doc, toPage, body);
     strokeClosed(doc, toPage, body);
     const at = toPage(feature.xFt, feature.yFt);
-    const normal = outwardPlanNormal(
-      { xFt: feature.xFt - 1, yFt: feature.yFt },
-      { xFt: feature.xFt + 1, yFt: feature.yFt },
-      inside,
-    );
-    textAt(
+    const metrics = featureMetrics(feature);
+    inkLabel(
       doc,
-      at.x + normal.x * 10,
-      at.y + normal.y * 10,
+      at.x,
+      at.y - (metrics.depthFt * scale) / 2 - 10,
       feature.label || FEATURE_TITLES[feature.kind],
-      feature.rotation,
       7,
     );
   }
+}
+
+function inkLabel(doc: jsPDF, x: number, y: number, text: string, size: number) {
+  doc.setFont("courier", "bold");
+  doc.setFontSize(size);
+  doc.setTextColor(15, 23, 32);
+  doc.text(text, x, y, { align: "center", baseline: "middle" });
 }
 
 function drawNorthArrow(doc: jsPDF, x: number, y: number) {
@@ -359,16 +429,18 @@ function drawTitleBand(doc: jsPDF, input: FloorPlanPdfInput, scale: number) {
   doc.line(bx, by, bx + bar, by);
   doc.line(bx, by - 3, bx, by + 3);
   doc.line(bx + bar, by - 3, bx + bar, by + 3);
+  doc.setFont("courier", "bold");
   doc.setFontSize(8);
   doc.text(formatPlanLength(barFt), bx + bar + 6, by + 2);
+  doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.text("North is up, matching the floor plan.", MARGIN + 430, top + 16);
   doc.text("Blue wall   Gray interior wall   Green rack", MARGIN + 430, top + 32);
   doc.text("Yellow rail / bollard   Dashed clearance", MARGIN + 430, top + 46);
-  doc.text("Yellow marks: end guards and column boots", MARGIN + 430, top + 60);
+  doc.text("Yellow bars: end-of-aisle guards", MARGIN + 430, top + 60);
 }
 
-function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput) {
+function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput): number {
   doc.setFillColor(255, 255, 255);
   doc.rect(0, 0, PAGE_W, PAGE_H, "F");
   doc.setTextColor(15, 23, 32);
@@ -417,9 +489,14 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput) {
   }
   for (const feature of input.features) {
     if (y > PAGE_H - MARGIN) break;
-    doc.text(`${feature.label || FEATURE_TITLES[feature.kind]}  ·  ${FEATURE_TITLES[feature.kind]}`, MARGIN, y);
+    doc.text(
+      `${feature.label || FEATURE_TITLES[feature.kind]}  ·  ${FEATURE_TITLES[feature.kind]}`,
+      MARGIN,
+      y,
+    );
     y += 13;
   }
+  return y;
 }
 
 function featureFill(kind: BuildingFeature["kind"]): Rgb {
@@ -428,23 +505,6 @@ function featureFill(kind: BuildingFeature["kind"]): Rgb {
   if (kind === "column") return [100, 116, 139];
   if (kind === "elec_panel") return [209, 213, 219];
   return [220, 38, 38];
-}
-
-function rotatedRect(cx: number, cy: number, w: number, d: number, rotationDeg: number): PlanPoint[] {
-  const rad = (rotationDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const hw = w / 2;
-  const hd = d / 2;
-  return [
-    [-hw, -hd],
-    [hw, -hd],
-    [hw, hd],
-    [-hw, hd],
-  ].map(([lx, ly]) => ({
-    xFt: cx + lx * cos - ly * sin,
-    yFt: cy + lx * sin + ly * cos,
-  }));
 }
 
 function strokeOpen(
@@ -482,37 +542,53 @@ function fillClosed(
   doc.lines(rel, mapped[0].x, mapped[0].y, [1, 1], "F", true);
 }
 
-function labelChain(
+function drawWallLabels(
+  doc: jsPDF,
+  toPage: (xFt: number, yFt: number) => { x: number; y: number },
+  facility: Facility,
+  scale: number,
+  inside: PlanPoint,
+) {
+  const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
+  const corners: PlanPoint[] = outline ?? [
+    { xFt: 0, yFt: 0 },
+    { xFt: facility.widthFt, yFt: 0 },
+    { xFt: facility.widthFt, yFt: facility.lengthFt },
+    { xFt: 0, yFt: facility.lengthFt },
+  ];
+  labelSegments(doc, toPage, corners, true, outline ? planCentroid(outline) : inside, scale);
+  for (const wall of facility.interiorWalls ?? []) {
+    labelSegments(doc, toPage, wall.points, false, inside, scale);
+  }
+}
+
+function labelSegments(
   doc: jsPDF,
   toPage: (xFt: number, yFt: number) => { x: number; y: number },
   points: PlanPoint[],
   closed: boolean,
   inside: PlanPoint,
+  scale: number,
 ) {
   const segs: Array<[PlanPoint, PlanPoint]> = [];
   for (let i = 1; i < points.length; i++) segs.push([points[i - 1], points[i]]);
   if (closed && points.length > 2) segs.push([points[points.length - 1], points[0]]);
   for (const [from, to] of segs) {
-    const dx = to.xFt - from.xFt;
-    const dy = to.yFt - from.yFt;
-    if (Math.hypot(dx, dy) < 0.05) continue;
-    const normal = outwardPlanNormal(from, to, inside);
-    const mid = toPage((from.xFt + to.xFt) / 2 + normal.x * 1.2, (from.yFt + to.yFt) / 2 + normal.y * 1.2);
-    textAt(doc, mid.x, mid.y, formatPlanLength(Math.hypot(dx, dy)), readableSegmentAngle(from, to) * (180 / Math.PI), 7);
+    const pose = segmentLabelPose(from, to, inside, scale);
+    if (!pose) continue;
+    const a = toPage(from.xFt, from.yFt);
+    const b = toPage(to.xFt, to.yFt);
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 2) continue;
+    drawRotatedLabel(
+      doc,
+      {
+        x: (a.x + b.x) / 2 + pose.normal.x * pose.offsetPx,
+        y: (a.y + b.y) / 2 + pose.normal.y * pose.offsetPx,
+      },
+      pose.text,
+      pose.angleRad,
+      pose.fontPx,
+      true,
+    );
   }
-}
-
-function textAt(doc: jsPDF, x: number, y: number, text: string, angleDeg: number, size: number) {
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(size);
-  const width = doc.getTextWidth(text) + 6;
-  const height = size + 3;
-  const vertical = Math.abs(Math.abs(angleDeg) - 90) < 20;
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.4);
-  if (vertical) doc.rect(x - height / 2, y - width / 2, height, width, "FD");
-  else doc.rect(x - width / 2, y - height / 2, width, height, "FD");
-  doc.setTextColor(15, 23, 32);
-  doc.text(text, x, y, { align: "center", baseline: "middle", angle: vertical ? -angleDeg : 0 });
 }

@@ -1,0 +1,122 @@
+import { getRowMultiplicity, rowFootprint } from "./geometry.ts";
+import { alongAxisAngle } from "./plan-draw.ts";
+import type { ConfigGroup, PlanPoint, RowLayout } from "./types.ts";
+
+const SIDE = ["A", "B", "C", "D"];
+
+export interface RackBayPlan {
+  corners: [PlanPoint, PlanPoint, PlanPoint, PlanPoint];
+  center: PlanPoint;
+  label: string;
+  /** Readable angle of the bay length, in radians, y down. */
+  labelAngleRad: number;
+  widthFt: number;
+  depthFt: number;
+}
+
+export interface RackRunPlan {
+  lengthFt: number;
+  depthFt: number;
+  bays: RackBayPlan[];
+  /** Upright ties across the flue between back-to-back frames. */
+  flueTies: Array<[PlanPoint, PlanPoint]>;
+}
+
+/**
+ * Local feet, origin at the row's unrotated top-left, mapped the same way the
+ * floor-plan canvas rotates a run around its center.
+ */
+export function rowLocalToWorld(
+  row: Pick<RowLayout, "xFt" | "yFt" | "rotation">,
+  lengthFt: number,
+  depthFt: number,
+  localXFt: number,
+  localYFt: number,
+): PlanPoint {
+  const rad = ((row.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = localXFt - lengthFt / 2;
+  const dy = localYFt - depthFt / 2;
+  const cx = row.xFt + lengthFt / 2;
+  const cy = row.yFt + depthFt / 2;
+  return {
+    xFt: cx + dx * cos - dy * sin,
+    yFt: cy + dx * sin + dy * cos,
+  };
+}
+
+function quad(
+  row: RowLayout,
+  lengthFt: number,
+  depthFt: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): [PlanPoint, PlanPoint, PlanPoint, PlanPoint] {
+  return [
+    rowLocalToWorld(row, lengthFt, depthFt, x, y),
+    rowLocalToWorld(row, lengthFt, depthFt, x + w, y),
+    rowLocalToWorld(row, lengthFt, depthFt, x + w, y + h),
+    rowLocalToWorld(row, lengthFt, depthFt, x, y + h),
+  ];
+}
+
+/** One connected run: every bay footprint, label, and flue tie for this row. */
+export function rackRunPlan(group: ConfigGroup, row: RowLayout): RackRunPlan {
+  const mult = getRowMultiplicity(group);
+  const { lengthFt, depthFt } = rowFootprint(group);
+  const bays = Math.max(1, group.baysPerRow);
+  const bayWidthFt = lengthFt / bays;
+  const frameDepthFt = Math.max(group.uprightDepth, 0) / 12;
+  const flueFt = (group.rowSpacerLength || 12) / 12;
+  const labelAngleRad = alongAxisAngle(row.rotation || 0);
+  const bayPlans: RackBayPlan[] = [];
+  for (let s = 0; s < mult; s++) {
+    const prefix = mult > 1 ? `${row.id}${SIDE[s] ?? ""}` : row.id;
+    const y0 = s * (frameDepthFt + flueFt);
+    for (let b = 0; b < bays; b++) {
+      const x0 = b * bayWidthFt;
+      bayPlans.push({
+        corners: quad(row, lengthFt, depthFt, x0, y0, bayWidthFt, frameDepthFt),
+        center: rowLocalToWorld(row, lengthFt, depthFt, x0 + bayWidthFt / 2, y0 + frameDepthFt / 2),
+        label: `${group.id}-${prefix}-B${b + 1}`,
+        labelAngleRad,
+        widthFt: bayWidthFt,
+        depthFt: frameDepthFt,
+      });
+    }
+  }
+  const flueTies: Array<[PlanPoint, PlanPoint]> = [];
+  for (let s = 0; s < mult - 1; s++) {
+    const gapTop = s * (frameDepthFt + flueFt) + frameDepthFt;
+    for (let b = 0; b <= bays; b++) {
+      const x = b * bayWidthFt;
+      flueTies.push([
+        rowLocalToWorld(row, lengthFt, depthFt, x, gapTop),
+        rowLocalToWorld(row, lengthFt, depthFt, x, gapTop + flueFt),
+      ]);
+    }
+  }
+  return { lengthFt, depthFt, bays: bayPlans, flueTies };
+}
+
+/**
+ * End-of-aisle guards. The canvas draws them a fixed few pixels wide, so the
+ * PDF passes the same page-units-per-foot and gets the same bars.
+ */
+export function rackEndBars(
+  group: ConfigGroup,
+  row: RowLayout,
+  pxPerFt: number,
+): Array<[PlanPoint, PlanPoint, PlanPoint, PlanPoint]> {
+  if (!group.hasEndProtectors || !(pxPerFt > 0)) return [];
+  const { lengthFt, depthFt } = rowFootprint(group);
+  const px = (n: number) => n / pxPerFt;
+  const bars: Array<[number, number, number, number]> = [
+    [px(-6), px(-2), px(4), depthFt + px(4)],
+    [lengthFt + px(2), px(-2), px(4), depthFt + px(4)],
+  ];
+  return bars.map(([x, y, w, h]) => quad(row, lengthFt, depthFt, x, y, w, h));
+}
