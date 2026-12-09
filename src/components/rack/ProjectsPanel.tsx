@@ -27,6 +27,13 @@ import {
   type ProjectLibrary,
   type ProjectRecord,
 } from "@/lib/rack/projects";
+import { applySpecsToGroups } from "@/lib/rack/import/documents";
+import {
+  addProjectDocument,
+  removeProjectDocument,
+  updateProjectDocument,
+} from "@/lib/rack/projects";
+import { SpecSheets } from "@/components/rack/SpecSheets";
 import { useRackStore } from "@/lib/rack/store";
 import { downloadText } from "@/lib/utils";
 
@@ -126,6 +133,17 @@ export function ProjectsPanel({
     setTargetProjectId(store.currentProjectId || next.projects[0]?.id || "");
     setEditing(null);
   }, [open]);
+
+  function writeLibrary(next: ProjectLibrary | null, message?: string) {
+    if (!next) return false;
+    if (!saveProjectLibrary(localStorage, next)) {
+      toast.error("Could not save. Browser storage may be full.");
+      return false;
+    }
+    setLibrary(next);
+    if (message) toast.success(message);
+    return true;
+  }
 
   function persist(next: ProjectLibrary | null, message: string) {
     if (!next) return false;
@@ -236,6 +254,59 @@ export function ProjectsPanel({
             {currentDesignName?.trim() || "Untitled"}
           </span>
         </p>
+
+        {currentProjectId ? (
+          <div className="rounded-xl border border-border bg-background p-3">
+            <SpecSheets
+              documents={
+                library.projects.find((project) => project.id === currentProjectId)?.documents ?? []
+              }
+              onChange={(documents) => {
+                const current =
+                  library.projects.find((project) => project.id === currentProjectId)?.documents ??
+                  [];
+                const removed = current.filter(
+                  (document) => !documents.some((item) => item.id === document.id),
+                );
+                const added = documents.filter(
+                  (document) => !current.some((item) => item.id === document.id),
+                );
+                let next = library;
+                for (const document of removed) {
+                  next = removeProjectDocument(next, currentProjectId, document.id) ?? next;
+                }
+                for (const document of added) {
+                  next = addProjectDocument(next, currentProjectId, document) ?? next;
+                }
+                for (const document of documents) {
+                  const previous = current.find((item) => item.id === document.id);
+                  if (previous && JSON.stringify(previous.spec) !== JSON.stringify(document.spec)) {
+                    next =
+                      updateProjectDocument(next, currentProjectId, document.id, document.spec) ??
+                      next;
+                  }
+                }
+                writeLibrary(next);
+              }}
+              onApply={(document) => {
+                const state = useRackStore.getState();
+                const groups = applySpecsToGroups(state.groups, document.spec);
+                if (groups === state.groups) {
+                  toast.error("No rack matched that sheet. Check the beam or upright size.");
+                  return;
+                }
+                state.applyImportedLayout({
+                  facility: state.facility,
+                  groups,
+                  safetyElements: state.safetyElements,
+                  buildingFeatures: state.buildingFeatures,
+                  manualBomLines: state.manualBomLines,
+                });
+                toast.success("Spec sheet applied to the matching racks");
+              }}
+            />
+          </div>
+        ) : null}
 
         <div className="space-y-2 rounded-xl border border-border bg-background p-3">
           <label className="block text-xs font-semibold uppercase tracking-wider text-accent">

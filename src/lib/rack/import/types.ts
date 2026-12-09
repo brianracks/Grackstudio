@@ -14,8 +14,10 @@ export interface SrcPoint {
 /** A partial rack spec read from text, attributes, or a block. Lengths are inches. */
 export interface RackSpec {
   beamLengthIn?: number;
+  beamCapacityLb?: number;
   frameDepthIn?: number;
   frameHeightIn?: number;
+  uprightCapacityLb?: number;
   elevationsIn?: number[];
   levelCount?: number;
   bays?: number;

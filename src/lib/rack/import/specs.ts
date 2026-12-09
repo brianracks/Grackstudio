@@ -91,14 +91,33 @@ export function parseRackSpec(raw: string): RackSpec {
   const bays = /(\d+)\s*bays?\b/i.exec(text);
   if (bays) spec.bays = Number(bays[1]);
 
+  const beamCap =
+    /beam[^\d]{0,24}(\d[\d,]*)\s*(?:lb|lbs|#)?\b|(\d[\d,]*)\s*(?:lb|lbs|#)\s*beams?\b|(?:capacity|rating)[^\d]{0,12}(\d[\d,]*)\s*(?:lb|lbs|#)?/i.exec(
+      text,
+    );
+  if (beamCap && /beam|capacity|rating/i.test(text) && !/upright|frame/i.test(beamCap[0])) {
+    const raw = (beamCap[1] || beamCap[2] || beamCap[3] || "").replace(/,/g, "");
+    if (Number(raw) > 0) spec.beamCapacityLb = Number(raw);
+  }
+  const uprightCap =
+    /(?:upright|frame)[^\d]{0,24}(\d[\d,]*)\s*(?:lb|lbs|#)\b|(\d[\d,]*)\s*(?:lb|lbs|#)\s*(?:upright|frame)/i.exec(
+      text,
+    );
+  if (uprightCap) {
+    const raw = (uprightCap[1] || uprightCap[2] || "").replace(/,/g, "");
+    if (Number(raw) >= 1000) spec.uprightCapacityLb = Number(raw);
+  }
+
   return spec;
 }
 
 export function specHasDetail(spec: RackSpec): boolean {
   return (
     spec.beamLengthIn != null ||
+    spec.beamCapacityLb != null ||
     spec.frameDepthIn != null ||
     spec.frameHeightIn != null ||
+    spec.uprightCapacityLb != null ||
     (spec.elevationsIn != null && spec.elevationsIn.length > 0) ||
     spec.levelCount != null ||
     spec.bays != null ||
@@ -109,8 +128,10 @@ export function specHasDetail(spec: RackSpec): boolean {
 export function mergeSpecs(base: RackSpec, extra: RackSpec): RackSpec {
   return {
     beamLengthIn: base.beamLengthIn ?? extra.beamLengthIn,
+    beamCapacityLb: base.beamCapacityLb ?? extra.beamCapacityLb,
     frameDepthIn: base.frameDepthIn ?? extra.frameDepthIn,
     frameHeightIn: base.frameHeightIn ?? extra.frameHeightIn,
+    uprightCapacityLb: base.uprightCapacityLb ?? extra.uprightCapacityLb,
     elevationsIn:
       base.elevationsIn && base.elevationsIn.length > 0 ? base.elevationsIn : extra.elevationsIn,
     levelCount: base.levelCount ?? extra.levelCount,

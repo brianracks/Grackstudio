@@ -4,6 +4,7 @@ import { SAVED_DESIGNS_KEY, type DesignSnapshot, type SavedDesignsMap } from "./
 import { freshWorkingDesign } from "./fresh-design.ts";
 import { ensureRowLayouts, hydrateGroup } from "./geometry.ts";
 import { sanitizeManualBomLines } from "./manual-bom.ts";
+import type { SpecDocument } from "./import/documents.ts";
 import { sanitizeFacility } from "./plan-draw.ts";
 
 /** Versioned project library. Named snapshots from the previous map migrate in. */
@@ -26,6 +27,8 @@ export interface ProjectRecord {
   createdAt: number;
   updatedAt: number;
   designs: ProjectDesign[];
+  /** Spec sheets kept with the project. The original file is not stored. */
+  documents?: SpecDocument[];
 }
 
 export interface ProjectLibrary {
@@ -186,12 +189,34 @@ function asProject(value: unknown): ProjectRecord | null {
   if (typeof value.id !== "string" || typeof value.name !== "string") return null;
   if (!Array.isArray(value.designs)) return null;
   const designs = value.designs.map(asDesign).filter((design): design is ProjectDesign => Boolean(design));
+  const documents = Array.isArray(value.documents)
+    ? value.documents.map(asDocument).filter((doc): doc is SpecDocument => Boolean(doc))
+    : undefined;
   return {
     id: value.id,
     name: value.name,
     createdAt: Number(value.createdAt) || 0,
     updatedAt: Number(value.updatedAt) || 0,
     designs,
+    ...(documents && documents.length > 0 ? { documents } : {}),
+  };
+}
+
+function asDocument(value: unknown): SpecDocument | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || typeof value.name !== "string") return null;
+  if (!isRecord(value.spec)) return null;
+  const kind = value.kind;
+  if (kind !== "pdf" && kind !== "image" && kind !== "csv" && kind !== "xlsx" && kind !== "text") {
+    return null;
+  }
+  return {
+    id: value.id,
+    name: value.name,
+    kind,
+    addedAt: Number(value.addedAt) || 0,
+    notes: typeof value.notes === "string" ? value.notes.slice(0, 4000) : "",
+    spec: value.spec as SpecDocument["spec"],
   };
 }
 
@@ -449,6 +474,76 @@ export function importProjectRecord(project: ProjectRecord, now = Date.now()): P
       id: createId("dsn"),
       state: structuredClone(design.state),
     })),
+    documents: (project.documents ?? []).map((document) => ({
+      ...document,
+      id: createId("doc"),
+      spec: { ...document.spec },
+    })),
+  };
+}
+
+export function addProjectDocument(
+  library: ProjectLibrary,
+  projectId: string,
+  document: SpecDocument,
+  now = Date.now(),
+): ProjectLibrary | null {
+  const project = findProject(library, projectId);
+  if (!project) return null;
+  return {
+    version: PROJECT_LIBRARY_VERSION,
+    projects: library.projects.map((entry) =>
+      entry.id === projectId
+        ? { ...entry, updatedAt: now, documents: [document, ...(entry.documents ?? [])] }
+        : entry,
+    ),
+  };
+}
+
+export function removeProjectDocument(
+  library: ProjectLibrary,
+  projectId: string,
+  documentId: string,
+  now = Date.now(),
+): ProjectLibrary | null {
+  const project = findProject(library, projectId);
+  if (!project) return null;
+  return {
+    version: PROJECT_LIBRARY_VERSION,
+    projects: library.projects.map((entry) =>
+      entry.id === projectId
+        ? {
+            ...entry,
+            updatedAt: now,
+            documents: (entry.documents ?? []).filter((document) => document.id !== documentId),
+          }
+        : entry,
+    ),
+  };
+}
+
+export function updateProjectDocument(
+  library: ProjectLibrary,
+  projectId: string,
+  documentId: string,
+  spec: SpecDocument["spec"],
+  now = Date.now(),
+): ProjectLibrary | null {
+  const project = findProject(library, projectId);
+  if (!project) return null;
+  return {
+    version: PROJECT_LIBRARY_VERSION,
+    projects: library.projects.map((entry) =>
+      entry.id === projectId
+        ? {
+            ...entry,
+            updatedAt: now,
+            documents: (entry.documents ?? []).map((document) =>
+              document.id === documentId ? { ...document, spec } : document,
+            ),
+          }
+        : entry,
+    ),
   };
 }
 
