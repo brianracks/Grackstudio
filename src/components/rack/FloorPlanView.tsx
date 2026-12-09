@@ -84,6 +84,9 @@ export function FloorPlanView() {
   });
 
   const groups = useRackStore((s) => s.groups);
+  const planBackdrop = useRackStore((s) => s.planBackdrop);
+  const backdropRef = useRef<{ image: HTMLImageElement; url: string } | null>(null);
+  const [backdropTick, setBackdropTick] = useState(0);
   const facility = useRackStore((s) => s.facility);
   const selected = useRackStore((s) => s.selectedItems);
   const safety = useRackStore((s) => s.safetyElements);
@@ -135,6 +138,10 @@ export function FloorPlanView() {
       interiorWalls: state.facility.interiorWalls ?? [],
       selectedWallId: wallRef.current,
       draft: drawRef.current,
+      backdrop:
+        state.planBackdrop && backdropRef.current?.url === state.planBackdrop.dataUrl
+          ? { image: backdropRef.current.image, ...state.planBackdrop }
+          : null,
     });
     if (zoomLabelRef.current) {
       zoomLabelRef.current.textContent = `${Math.round(zoomRef.current * 100)}%`;
@@ -142,6 +149,26 @@ export function FloorPlanView() {
   }
 
   useEffect(() => () => setFloorPlanDrawing(false), []);
+
+  useEffect(() => {
+    if (!planBackdrop) {
+      backdropRef.current = null;
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      backdropRef.current = { image, url: planBackdrop.dataUrl };
+      setBackdropTick((tick) => tick + 1);
+    };
+    image.src = planBackdrop.dataUrl;
+    return () => {
+      image.onload = null;
+    };
+  }, [planBackdrop]);
+
+  useEffect(() => {
+    redraw();
+  }, [backdropTick]);
 
   useEffect(() => {
     const wrap = wrapRef.current;

@@ -11,6 +11,7 @@ import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
+import type { AppliedImport, PlanBackdrop } from "./import/types";
 import type {
   BuildingFeature,
   BuildingFeatureKind,
@@ -49,6 +50,8 @@ interface RackState {
   selectedBeamLevelIdx: number | null;
   /** Bumps when New Layout runs so the 3D camera returns to the start view. */
   viewReset: number;
+  /** Photo or scan sitting under the floor plan for this session only. */
+  planBackdrop: PlanBackdrop | null;
   undoStack: DesignDoc[];
   redoStack: DesignDoc[];
   /** Design snapshot taken at the start of a drag. Null when no drag is open. */
@@ -101,6 +104,8 @@ interface RackActions {
   setAutoRotate: (v: boolean) => void;
   applyDigitizedSpecs: (specs: DigitizedSpecs) => void;
   importProject: (payload: unknown) => string | null;
+  /** One history step for a reviewed floor-plan import. */
+  applyImportedLayout: (next: AppliedImport) => void;
   resetDemo: () => void;
   updatePartNumber: (groupId: string, key: PartKey, val: string) => void;
   updateUnitPrice: (groupId: string, key: PartKey, val: number) => void;
@@ -223,6 +228,7 @@ export const useRackStore = create<RackStore>()(
       return {
       ...freshWorkingDesign(),
       viewReset: 0,
+      planBackdrop: null,
       undoStack: [],
       redoStack: [],
       dragOrigin: null,
@@ -817,6 +823,27 @@ export const useRackStore = create<RackStore>()(
         return null;
       },
 
+      applyImportedLayout: (next) => {
+        const facility = sanitizeFacility({ ...DEFAULT_FACILITY, ...next.facility });
+        const groups = next.groups.length
+          ? layout(next.groups, facility.aisleWidthFt)
+          : get().groups;
+        setDesign({
+          facility,
+          groups,
+          activeGroupId: next.activeGroupId || groups[0]?.id || get().activeGroupId,
+          selectedItems: [],
+          ...(next.safetyElements ? { safetyElements: next.safetyElements } : {}),
+          ...(next.buildingFeatures
+            ? { buildingFeatures: sanitizeBuildingFeatures(next.buildingFeatures) }
+            : {}),
+          ...(next.manualBomLines
+            ? { manualBomLines: sanitizeManualBomLines(next.manualBomLines) }
+            : {}),
+          ...(next.backdrop !== undefined ? { planBackdrop: next.backdrop } : {}),
+        });
+      },
+
       resetDemo: () =>
         setDesign({
           ...freshWorkingDesign(),
@@ -987,6 +1014,7 @@ export const useRackStore = create<RackStore>()(
           undoStack: [],
           redoStack: [],
           dragOrigin: null,
+          planBackdrop: null,
         };
       },
       partialize: (s) => ({

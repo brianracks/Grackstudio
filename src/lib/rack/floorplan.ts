@@ -761,6 +761,13 @@ export function drawFloorPlan(
       points: PlanPoint[];
       hover: PlanPoint | null;
     } | null;
+    backdrop?: {
+      image: CanvasImageSource;
+      xFt: number;
+      yFt: number;
+      widthFt: number;
+      lengthFt: number;
+    } | null;
   },
 ): FloorPlanView {
   const {
@@ -780,6 +787,7 @@ export function drawFloorPlan(
     interiorWalls = [],
     selectedWallId = null,
     draft = null,
+    backdrop = null,
   } = opts;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = "#e8eef4";
@@ -792,6 +800,19 @@ export function drawFloorPlan(
   ctx.beginPath();
   ctx.rect(startX, startY, facPxW, facPxL);
   ctx.clip();
+
+  if (backdrop && backdrop.widthFt > 0 && backdrop.lengthFt > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.drawImage(
+      backdrop.image,
+      startX + backdrop.xFt * scale,
+      startY + backdrop.yFt * scale,
+      backdrop.widthFt * scale,
+      backdrop.lengthFt * scale,
+    );
+    ctx.restore();
+  }
 
   ctx.strokeStyle = "#d5dde6";
   ctx.lineWidth = 1;

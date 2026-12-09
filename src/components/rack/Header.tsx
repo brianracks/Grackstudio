@@ -1,8 +1,9 @@
-import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Undo2, Upload } from "lucide-react";
+import { ChevronDown, Download, FolderOpen, Menu, Plus, Printer, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DesignManager } from "@/components/rack/DesignManager";
+import { ImportFloorPlan } from "@/components/rack/ImportFloorPlan";
 import { SourceLogo } from "@/components/rack/SourceLogo";
 import { isFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { floorPlanPdfBlob, floorPlanPdfFilename } from "@/lib/rack/floor-plan-pdf";
@@ -14,7 +15,6 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const setActiveGroupId = useRackStore((s) => s.setActiveGroupId);
   const addGroup = useRackStore((s) => s.addGroup);
   const toggleVisibility = useRackStore((s) => s.toggleVisibility);
-  const importProject = useRackStore((s) => s.importProject);
   const resetDemo = useRackStore((s) => s.resetDemo);
   const undo = useRackStore((s) => s.undo);
   const redo = useRackStore((s) => s.redo);
@@ -29,7 +29,6 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [designsOpen, setDesignsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
 
@@ -98,22 +97,11 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
       groups,
       safety: safetyElements,
       features: buildingFeatures,
+      manualBomLines,
     });
     downloadBlob(floorPlanPdfFilename(name, date), blob);
     setExportOpen(false);
     toast.success("Floor plan PDF downloaded");
-  }
-
-  async function onImport(file: File | undefined) {
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const err = importProject(JSON.parse(text) as unknown);
-      if (err) toast.error(err);
-      else toast.success("Project loaded");
-    } catch {
-      toast.error("Could not read that file.");
-    }
   }
 
   const visibleCount = groups.filter((g) => g.visibleInFloorPlan !== false).length;
@@ -273,16 +261,6 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
           ) : null}
         </div>
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json"
-          className="hidden"
-          onChange={(e) => {
-            void onImport(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
         <Button
           variant="secondary"
           size="icon-sm"
@@ -291,15 +269,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
         >
           <FolderOpen className="size-3.5" />
         </Button>
-        <Button
-          variant="secondary"
-          size="icon-sm"
-          className="hidden sm:inline-flex"
-          onClick={() => fileRef.current?.click()}
-          aria-label="Import project"
-        >
-          <Upload className="size-3.5" />
-        </Button>
+        <ImportFloorPlan />
         <div className="relative flex" ref={exportRef}>
           <Button
             type="button"

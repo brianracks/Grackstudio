@@ -1,7 +1,7 @@
-import { getRowMultiplicity, palletsPerBay } from "./geometry";
-import { guardRailSpec } from "./guard-rail";
-import { manualLineToBom } from "./manual-bom";
-import { bomPartNumber } from "./part-numbers";
+import { getRowMultiplicity, palletsPerBay } from "./geometry.ts";
+import { guardRailSpec } from "./guard-rail.ts";
+import { manualLineToBom } from "./manual-bom.ts";
+import { bomPartNumber } from "./part-numbers.ts";
 import {
   componentWeightLb,
   guardPostWeightLb,
@@ -9,8 +9,8 @@ import {
   guardRailWeightLb,
   isSizedPart,
   quoteUnitPrice,
-} from "./steel";
-import type { BomLine, ConfigGroup, ManualBomLine, PartKey, SafetyElement } from "./types";
+} from "./steel.ts";
+import type { BomLine, ConfigGroup, ManualBomLine, PartKey, SafetyElement } from "./types.ts";
 
 const SAFETY_PRICES = {
   sgrPost: { partNo: "CS-1", price: 35, label: "SGR Post", desc: '19" H guard-rail post' },
