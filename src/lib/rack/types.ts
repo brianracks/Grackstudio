@@ -56,7 +56,8 @@ export interface SafetyElement {
 export type FloorPlanItem =
   | { type: "rack"; groupIndex: number; rowIndex: number }
   | { type: "safety"; safetyIndex: number }
-  | { type: "feature"; featureId: string };
+  | { type: "feature"; featureId: string }
+  | { type: "wall"; wallId: string };
 
 export type BuildingFeatureKind = "dock_door" | "man_door" | "column" | "elec_panel" | "fire_riser";
 
