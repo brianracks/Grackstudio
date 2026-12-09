@@ -14,6 +14,7 @@ import {
   outwardPlanNormal,
   planCentroid,
   planDistance,
+  pointInPolygon,
   readableSegmentAngle,
 } from "./plan-draw";
 import type {
@@ -372,6 +373,52 @@ export function hitTestFloorPlan(
     }
   }
   return null;
+}
+
+export function itemsInLasso(
+  lasso: Array<{ x: number; y: number }>,
+  view: FloorPlanView,
+  groups: ConfigGroup[],
+  safety: SafetyElement[],
+  features: BuildingFeature[] = [],
+): FloorPlanItem[] {
+  if (lasso.length < 3) return [];
+  return computeFacilityItemsBounds(groups, safety, features)
+    .filter((it) =>
+      pointInPolygon(view.startX + it.cX * view.scale, view.startY + it.cY * view.scale, lasso),
+    )
+    .map((it) => it.item);
+}
+
+export function wallsInLasso(
+  lasso: Array<{ x: number; y: number }>,
+  view: FloorPlanView,
+  walls: InteriorWall[],
+): string[] {
+  if (lasso.length < 3) return [];
+  const hits: string[] = [];
+  for (const wall of walls) {
+    let inside = false;
+    for (let i = 1; i < wall.points.length; i++) {
+      const a = wall.points[i - 1];
+      const b = wall.points[i];
+      const samples = [a, b, { xFt: (a.xFt + b.xFt) / 2, yFt: (a.yFt + b.yFt) / 2 }];
+      if (
+        samples.some((point) =>
+          pointInPolygon(
+            view.startX + point.xFt * view.scale,
+            view.startY + point.yFt * view.scale,
+            lasso,
+          ),
+        )
+      ) {
+        inside = true;
+        break;
+      }
+    }
+    if (inside) hits.push(wall.id);
+  }
+  return hits;
 }
 
 export function itemsInMarquee(
@@ -755,7 +802,8 @@ export function drawFloorPlan(
     marquee?: MarqueeRect | null;
     outline?: PlanPoint[] | null;
     interiorWalls?: InteriorWall[];
-    selectedWallId?: string | null;
+    selectedWallIds?: string[];
+    lasso?: Array<{ x: number; y: number }> | null;
     draft?: {
       kind: "outline" | "wall";
       points: PlanPoint[];
@@ -778,7 +826,8 @@ export function drawFloorPlan(
     marquee = null,
     outline = null,
     interiorWalls = [],
-    selectedWallId = null,
+    selectedWallIds = [],
+    lasso = null,
     draft = null,
   } = opts;
   ctx.clearRect(0, 0, width, height);
@@ -943,7 +992,8 @@ export function drawFloorPlan(
   drawMeasurements(ctx, view, facility, bounds, selected, measurementsMode);
 
   for (const wall of interiorWalls) {
-    drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#9ca3af", wall.id === selectedWallId ? 3.5 : 2);
+    const wallSelected = selectedWallIds.includes(wall.id);
+    drawPlanChain(ctx, view, wall.points, false, wallSelected ? "#b45309" : "#9ca3af", wallSelected ? 3.5 : 2);
   }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
@@ -987,6 +1037,21 @@ export function drawFloorPlan(
     const inside =
       draft.points.length >= 3 ? planCentroid(draft.points) : buildingCenter;
     drawSegmentLength(ctx, view, last, draft.hover, inside);
+  }
+
+  if (lasso && lasso.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(lasso[0].x, lasso[0].y);
+    for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(45, 138, 78, 0.16)";
+    ctx.strokeStyle = "#2d8a4e";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   if (marquee) {

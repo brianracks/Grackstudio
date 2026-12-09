@@ -38,6 +38,27 @@ export function isNearPlanPoint(a: PlanPoint, b: PlanPoint, toleranceFt: number)
   return planDistance(a, b) <= toleranceFt;
 }
 
+/** Even-odd hit test. Polygon vertices are in the same pixel space as the point. */
+export function pointInPolygon(
+  x: number,
+  y: number,
+  polygon: Array<{ x: number; y: number }>,
+): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const crosses = yi > y !== yj > y;
+    if (!crosses) continue;
+    const xCross = ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (x < xCross) inside = !inside;
+  }
+  return inside;
+}
+
 /** Feet and inches, matching the rest of the app's inch labels. */
 export function formatPlanLength(feet: number): string {
   const totalIn = Math.round(Math.abs(feet) * 12);

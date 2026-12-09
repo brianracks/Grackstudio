@@ -12,8 +12,10 @@ import {
   drawFloorPlan,
   hitTestFloorPlan,
   isItemSelected,
+  itemsInLasso,
   itemsInMarquee,
   sameFloorPlanItem,
+  wallsInLasso,
   type FloorPlanView as View,
   type MarqueeRect,
 } from "@/lib/rack/floorplan";
@@ -56,7 +58,7 @@ export function FloorPlanView() {
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; zoom: number; panX: number; panY: number } | null>(null);
   const dragRef = useRef<{
-    kind: "marquee" | "group" | "pan";
+    kind: "marquee" | "group" | "pan" | "lasso";
     additive: boolean;
     mouseFtX: number;
     mouseFtY: number;
@@ -69,11 +71,17 @@ export function FloorPlanView() {
   const zoomLabelRef = useRef<HTMLSpanElement>(null);
   const [drawSession, setDrawSession] = useState<DrawSession | null>(null);
   const [squareOn, setSquareOn] = useState(false);
-  const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
+  const [selectedWallIds, setSelectedWallIds] = useState<string[]>([]);
   const drawRef = useRef<DrawSession | null>(null);
   const squareRef = useRef(false);
   const shiftRef = useRef(false);
-  const wallRef = useRef<string | null>(null);
+  const wallRef = useRef<string[]>([]);
+  const lassoRef = useRef<Array<{ x: number; y: number }> | null>(null);
+
+  function setWalls(ids: string[]) {
+    wallRef.current = ids;
+    setSelectedWallIds(ids);
+  }
   const rawPointerFt = useRef<PlanPoint | null>(null);
   const gestureRef = useRef<"draw" | "pinch" | null>(null);
   const drawActionsRef = useRef({
@@ -133,7 +141,8 @@ export function FloorPlanView() {
       marquee: marqueeRef.current,
       outline: state.facility.outline,
       interiorWalls: state.facility.interiorWalls ?? [],
-      selectedWallId: wallRef.current,
+      selectedWallIds: wallRef.current,
+      lasso: lassoRef.current,
       draft: drawRef.current,
     });
     if (zoomLabelRef.current) {
@@ -229,8 +238,7 @@ export function FloorPlanView() {
   }
 
   function startDraw(kind: DrawSession["kind"]) {
-    wallRef.current = null;
-    setSelectedWallId(null);
+    setWalls([]);
     clearSelection();
     const session: DrawSession = { kind, points: [], hover: null };
     drawRef.current = session;
@@ -291,8 +299,27 @@ export function FloorPlanView() {
   drawActionsRef.current = { exitDraw, finishDraw, undoDrawPoint, updateDraftHover };
 
   function onPointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
-    if (e.button === 2) return;
     const pos = pointerPos(e);
+    const mouse = e.pointerType === "mouse";
+    if (e.button === 2 && mouse && !drawRef.current) {
+      dragRef.current = {
+        kind: "lasso",
+        additive: e.shiftKey,
+        mouseFtX: 0,
+        mouseFtY: 0,
+        startPxX: pos.x,
+        startPxY: pos.y,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        starts: [],
+      };
+      lassoRef.current = [pos];
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      redraw();
+      return;
+    }
+    if (e.button === 2) return;
     pointersRef.current.set(e.pointerId, pos);
 
     if (drawRef.current && e.button === 0 && pointersRef.current.size === 1) {
@@ -346,16 +373,12 @@ export function FloorPlanView() {
       Math.max(1.25, 12 / view.scale),
     );
     if (wallId && e.button === 0) {
-      wallRef.current = wallId;
-      setSelectedWallId(wallId);
+      setWalls([wallId]);
       clearSelection();
       redraw();
       return;
     }
-    if (wallRef.current) {
-      wallRef.current = null;
-      setSelectedWallId(null);
-    }
+    if (wallRef.current.length > 0) setWalls([]);
 
     const hit = hitTestFloorPlan(
       ft.xFt,
@@ -402,19 +425,34 @@ export function FloorPlanView() {
       return;
     }
 
-    dragRef.current = {
-      kind: "marquee",
-      additive: e.ctrlKey || e.metaKey,
-      mouseFtX: ft.xFt,
-      mouseFtY: ft.yFt,
-      startPxX: pos.x,
-      startPxY: pos.y,
-      panX: panRef.current.x,
-      panY: panRef.current.y,
-      starts: [],
-    };
-    marqueeRef.current = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
-    if (!(e.ctrlKey || e.metaKey)) clearSelection();
+    if (mouse) {
+      dragRef.current = {
+        kind: "pan",
+        additive: false,
+        mouseFtX: ft.xFt,
+        mouseFtY: ft.yFt,
+        startPxX: pos.x,
+        startPxY: pos.y,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        starts: [],
+      };
+      if (canvasRef.current) canvasRef.current.style.cursor = "grabbing";
+    } else {
+      dragRef.current = {
+        kind: "marquee",
+        additive: e.ctrlKey || e.metaKey,
+        mouseFtX: ft.xFt,
+        mouseFtY: ft.yFt,
+        startPxX: pos.x,
+        startPxY: pos.y,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        starts: [],
+      };
+      marqueeRef.current = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
+      if (!(e.ctrlKey || e.metaKey)) clearSelection();
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     redraw();
   }
@@ -443,8 +481,18 @@ export function FloorPlanView() {
 
     const drag = dragRef.current;
     const view = viewRef.current;
-    if (!drag || !view) return;
     const pos = pointerPos(e);
+    if (!drag && view && e.pointerType === "mouse" && canvasRef.current && !drawRef.current) {
+      const ft = canvasToFeet(pos.x, pos.y, view);
+      const state = useRackStore.getState();
+      const overObject =
+        hitTestFloorPlan(ft.xFt, ft.yFt, state.groups, state.safetyElements, state.buildingFeatures) ||
+        hitInteriorWall(ft, state.facility.interiorWalls ?? [], Math.max(1.25, 12 / view.scale));
+      canvasRef.current.style.cursor = overObject ? "default" : "grab";
+      return;
+    }
+    if (!drag || !view) return;
+    if (drag.kind === "pan" && canvasRef.current) canvasRef.current.style.cursor = "grabbing";
 
     if (drag.kind === "pan") {
       panRef.current = {
@@ -458,6 +506,16 @@ export function FloorPlanView() {
     if (drag.kind === "marquee") {
       marqueeRef.current = { x1: drag.startPxX, y1: drag.startPxY, x2: pos.x, y2: pos.y };
       redraw();
+      return;
+    }
+
+    if (drag.kind === "lasso") {
+      const path = lassoRef.current ?? [];
+      const last = path[path.length - 1];
+      if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) > 2) {
+        lassoRef.current = [...path, pos];
+        redraw();
+      }
       return;
     }
 
@@ -483,6 +541,40 @@ export function FloorPlanView() {
 
     const drag = dragRef.current;
     const view = viewRef.current;
+    if (drag?.kind === "lasso" && lassoRef.current && view) {
+      const path = lassoRef.current;
+      let length = 0;
+      for (let i = 1; i < path.length; i++) {
+        length += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      }
+      const state = useRackStore.getState();
+      if (length < 8) {
+        if (!drag.additive) {
+          clearSelection();
+          setWalls([]);
+        }
+      } else {
+        const hits = itemsInLasso(
+          path,
+          view,
+          state.groups,
+          state.safetyElements,
+          state.buildingFeatures,
+        );
+        const walls = wallsInLasso(path, view, state.facility.interiorWalls ?? []);
+        if (drag.additive) {
+          const merged = [...state.selectedItems];
+          hits.forEach((hit) => {
+            if (!merged.some((item) => sameFloorPlanItem(item, hit))) merged.push(hit);
+          });
+          setSelectedItems(merged);
+          setWalls([...new Set([...wallRef.current, ...walls])]);
+        } else {
+          setSelectedItems(hits);
+          setWalls(walls);
+        }
+      }
+    }
     if (drag?.kind === "marquee" && marqueeRef.current && view) {
       const m = marqueeRef.current;
       const far = Math.abs(m.x2 - m.x1) > 4 || Math.abs(m.y2 - m.y1) > 4;
@@ -508,6 +600,7 @@ export function FloorPlanView() {
     }
     if (drag?.kind === "group") useRackStore.getState().endDragHistory();
     marqueeRef.current = null;
+    lassoRef.current = null;
     dragRef.current = null;
     redraw();
   }
@@ -540,24 +633,18 @@ export function FloorPlanView() {
         }
       }
       if (e.key === "Escape") {
-        if (wallRef.current) {
-          wallRef.current = null;
-          setSelectedWallId(null);
-          redraw();
-        }
+        if (wallRef.current.length > 0) setWalls([]);
         state.clearSelection();
+        redraw();
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && wallRef.current) {
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        (wallRef.current.length > 0 || state.selectedItems.length > 0)
+      ) {
         e.preventDefault();
-        state.removeInteriorWall(wallRef.current);
-        wallRef.current = null;
-        setSelectedWallId(null);
-        return;
-      }
-      if ((e.key === "Delete" || e.key === "Backspace") && state.selectedItems.length > 0) {
-        e.preventDefault();
-        state.deleteSelectedItems();
+        state.deleteSelectedItems(wallRef.current);
+        setWalls([]);
         return;
       }
       if (e.code === "Space" || e.key === " ") {
@@ -591,17 +678,11 @@ export function FloorPlanView() {
   }, []);
 
   const selectedMeta = (() => {
-    if (selected.length === 0) return null;
-    if (selected.length > 1) {
-      const racks = selected.filter((i) => i.type === "rack").length;
-      const bars = selected.filter((i) => i.type === "safety").length;
-      const feats = selected.filter((i) => i.type === "feature").length;
-      const parts = [];
-      if (racks) parts.push(`${racks} row${racks > 1 ? "s" : ""}`);
-      if (bars) parts.push(`${bars} barrier${bars > 1 ? "s" : ""}`);
-      if (feats) parts.push(`${feats} feature${feats > 1 ? "s" : ""}`);
-      return parts.join(" + ");
-    }
+    const wallCount = selectedWallIds.length;
+    const total = selected.length + wallCount;
+    if (total === 0) return null;
+    if (total > 1) return `${total} items selected`;
+    if (wallCount === 1) return "Interior wall";
     const item = selected[0];
     if (item.type === "rack") {
       const g = groups[item.groupIndex];
@@ -820,18 +901,19 @@ export function FloorPlanView() {
       >
         <canvas
           ref={canvasRef}
-          className="h-full w-full cursor-crosshair touch-none active:cursor-grabbing"
+          className="h-full w-full touch-none"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
+          onContextMenu={(e) => e.preventDefault()}
         />
         <div className="pointer-events-none absolute top-3 right-3 rounded-xl border border-border bg-background/90 px-3 py-2 text-xs font-semibold tabular-nums text-accent shadow-lg">
           {capacity.visibleTotal.toLocaleString()} positions
         </div>
         <div className="pointer-events-none absolute top-3 left-3 hidden max-w-[min(100%-6rem,28rem)] rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[10px] text-muted shadow-lg sm:block">
-          Drag empty space to marquee-select · Ctrl/Cmd-click to toggle · drag any selected item to
-          move the group · Space rotates 45° · arrows nudge 1 ft (Shift 0.1) · pinch or scroll to zoom
+          Left-drag empty space to pan · right-drag to lasso-select · drag a selected item to
+          move the group · Space rotates 45° · arrows nudge 1 ft (Shift 0.1) · scroll to zoom
         </div>
         {drawSession ? null : (
           <div className="absolute right-3 bottom-3 flex flex-col gap-1.5 sm:hidden">
@@ -851,41 +933,32 @@ export function FloorPlanView() {
             </button>
           </div>
         )}
-        {selectedWallId ? (
-          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
-            <span className="font-semibold text-accent">Interior wall</span>
-            <button
-              type="button"
-              onClick={() => {
-                useRackStore.getState().removeInteriorWall(selectedWallId);
-                wallRef.current = null;
-                setSelectedWallId(null);
-                redraw();
-              }}
-              className="inline-flex h-11 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger"
-            >
-              <Trash2 className="size-4" /> Delete
-            </button>
-          </div>
-        ) : selectedMeta ? (
+        {selectedMeta || selectedWallIds.length > 0 ? (
           <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,40rem)] flex-wrap items-end gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
-            <span className="mb-2 font-semibold text-accent sm:mb-0">Selected {selectedMeta}</span>
+            <span className="mb-2 font-semibold text-accent sm:mb-0">
+              {selected.length + selectedWallIds.length > 1 ? selectedMeta : `Selected ${selectedMeta}`}
+            </span>
             {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
               <GuardRailFields index={selected[0].safetyIndex} />
             ) : null}
+            {selected.length > 0 ? (
+              <button
+                type="button"
+                onClick={() =>
+                  rotateSelected(selected.every((item) => item.type === "feature") ? 90 : 45)
+                }
+                className="inline-flex h-11 items-center gap-1 rounded-md border border-border bg-surface px-3 font-semibold"
+              >
+                <RotateCw className="size-4" />
+                {selected.every((item) => item.type === "feature") ? "90°" : "45°"}
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={() =>
-                rotateSelected(selected.every((item) => item.type === "feature") ? 90 : 45)
-              }
-              className="inline-flex h-11 items-center gap-1 rounded-md border border-border bg-surface px-3 font-semibold"
-            >
-              <RotateCw className="size-4" />
-              {selected.every((item) => item.type === "feature") ? "90°" : "45°"}
-            </button>
-            <button
-              type="button"
-              onClick={deleteSelectedItems}
+              onClick={() => {
+                deleteSelectedItems(wallRef.current);
+                setWalls([]);
+              }}
               className="inline-flex h-11 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger"
             >
               <Trash2 className="size-4" /> Delete

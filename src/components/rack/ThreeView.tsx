@@ -851,6 +851,11 @@ export function ThreeView() {
           autoRotateSpeed={0.6}
           minDistance={60}
           maxDistance={40000}
+          mouseButtons={{
+            LEFT: THREE.MOUSE.ROTATE,
+            MIDDLE: THREE.MOUSE.DOLLY,
+            RIGHT: THREE.MOUSE.PAN,
+          }}
         />
         <PauseWhenHidden />
         <CameraRig resetKey={resetKey} />

@@ -5,6 +5,7 @@ import {
   hitInteriorWall,
   nextPlanPoint,
   outwardPlanNormal,
+  pointInPolygon,
   readableSegmentAngle,
   rebasePlanPoints,
   sanitizeFacility,
@@ -79,6 +80,18 @@ describe("floor plan drawing", () => {
         { xFt: 0, yFt: 20 },
       ],
     );
+  });
+
+  it("counts a point inside a lasso and ignores one outside", () => {
+    const square = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 0, y: 10 },
+    ];
+    assert.equal(pointInPolygon(5, 5, square), true);
+    assert.equal(pointInPolygon(15, 5, square), false);
+    assert.equal(pointInPolygon(5, 5, square.slice(0, 2)), false);
   });
 
   it("hits the nearest interior wall", () => {

@@ -76,7 +76,7 @@ interface RackActions {
   ) => void;
   nudgeSelected: (dxFt: number, dyFt: number) => void;
   rotateSelected: (angleDeg?: number) => void;
-  deleteSelectedItems: () => void;
+  deleteSelectedItems: (wallIds?: string[]) => void;
   addSafetyBarrier: (type: SafetyType) => void;
   patchSafetyElement: (index: number, patch: Partial<SafetyElement>) => void;
   addBuildingFeature: (draft: {
@@ -558,9 +558,9 @@ export const useRackStore = create<RackStore>()(
         });
       },
 
-      deleteSelectedItems: () => {
+      deleteSelectedItems: (wallIds = []) => {
         const { selectedItems, groups, safetyElements, buildingFeatures, facility } = get();
-        if (selectedItems.length === 0) return;
+        if (selectedItems.length === 0 && wallIds.length === 0) return;
 
         const safetyIdx = selectedItems
           .filter((i): i is Extract<FloorPlanItem, { type: "safety" }> => i.type === "safety")
@@ -590,16 +590,21 @@ export const useRackStore = create<RackStore>()(
           const remove = new Set(idxs);
           const rowLayouts = g.rowLayouts.filter((_, ri) => !remove.has(ri));
           if (rowLayouts.length === 0) {
-            return { ...g, numRows: 1, rowLayouts: [] };
+            return { ...g, numRows: 0, rowLayouts: [] };
           }
           return { ...g, numRows: rowLayouts.length, rowLayouts };
         });
 
+        const removeWalls = new Set(wallIds);
         setDesign({
           groups: layout(nextGroups, facility.aisleWidthFt),
           safetyElements: nextSafety,
           buildingFeatures: nextFeatures,
           selectedItems: [],
+          facility: {
+            ...facility,
+            interiorWalls: (facility.interiorWalls ?? []).filter((wall) => !removeWalls.has(wall.id)),
+          },
         });
       },
 
