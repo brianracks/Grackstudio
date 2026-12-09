@@ -9,6 +9,7 @@ import {
 } from "./building-features";
 import { getRowMultiplicity, rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
+import { isItemSelected } from "./lasso";
 import {
   formatPlanLength,
   outwardPlanNormal,
@@ -43,6 +44,11 @@ export interface MarqueeRect {
   y2: number;
 }
 
+export interface LassoPath {
+  x: number;
+  y: number;
+}
+
 export interface FacilityItemBounds {
   item: FloorPlanItem;
   kind: "rack" | SafetyElement["type"] | BuildingFeatureKind;
@@ -52,24 +58,6 @@ export interface FacilityItemBounds {
   maxY: number;
   cX: number;
   cY: number;
-}
-
-export function sameFloorPlanItem(a: FloorPlanItem, b: FloorPlanItem): boolean {
-  if (a.type !== b.type) return false;
-  if (a.type === "rack" && b.type === "rack") {
-    return a.groupIndex === b.groupIndex && a.rowIndex === b.rowIndex;
-  }
-  if (a.type === "safety" && b.type === "safety") {
-    return a.safetyIndex === b.safetyIndex;
-  }
-  if (a.type === "feature" && b.type === "feature") {
-    return a.featureId === b.featureId;
-  }
-  return false;
-}
-
-export function isItemSelected(item: FloorPlanItem, selected: FloorPlanItem[]): boolean {
-  return selected.some((s) => sameFloorPlanItem(s, item));
 }
 
 export function computeFloorPlanView(
@@ -753,6 +741,7 @@ export function drawFloorPlan(
     panX?: number;
     panY?: number;
     marquee?: MarqueeRect | null;
+    lasso?: LassoPath[] | null;
     outline?: PlanPoint[] | null;
     interiorWalls?: InteriorWall[];
     selectedWallId?: string | null;
@@ -776,6 +765,7 @@ export function drawFloorPlan(
     panX = 0,
     panY = 0,
     marquee = null,
+    lasso = null,
     outline = null,
     interiorWalls = [],
     selectedWallId = null,
@@ -943,7 +933,16 @@ export function drawFloorPlan(
   drawMeasurements(ctx, view, facility, bounds, selected, measurementsMode);
 
   for (const wall of interiorWalls) {
-    drawPlanChain(ctx, view, wall.points, false, wall.id === selectedWallId ? "#b45309" : "#9ca3af", wall.id === selectedWallId ? 3.5 : 2);
+    const wallSelected =
+      wall.id === selectedWallId || isItemSelected({ type: "wall", wallId: wall.id }, selected);
+    drawPlanChain(
+      ctx,
+      view,
+      wall.points,
+      false,
+      wallSelected ? "#b45309" : "#9ca3af",
+      wallSelected ? 3.5 : 2,
+    );
   }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
@@ -1001,6 +1000,21 @@ export function drawFloorPlan(
     ctx.setLineDash([5, 3]);
     ctx.fillRect(mx1, my1, mx2 - mx1, my2 - my1);
     ctx.strokeRect(mx1, my1, mx2 - mx1, my2 - my1);
+    ctx.restore();
+  }
+
+  if (lasso && lasso.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(lasso[0].x, lasso[0].y);
+    for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(45, 138, 78, 0.16)";
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "#2d8a4e";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.stroke();
     ctx.restore();
   }
 
