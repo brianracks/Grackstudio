@@ -20,6 +20,7 @@ import {
   segmentsOfPaths,
   snapToGuides,
 } from "@/lib/rack/import/image-outline";
+import { planGestureCamera } from "@/lib/rack/plan-gesture";
 import {
   floorPlanPointerAction,
   isItemSelected,
@@ -33,11 +34,12 @@ import {
   closeToleranceFt,
   formatPlanLength,
   parsePlanLength,
-  hitInteriorWall,
+  hitWallSegment,
   isNearPlanPoint,
   nextPlanPoint,
   planDistance,
   rebasePlanPoints,
+  wallHitToleranceFt,
 } from "@/lib/rack/plan-draw";
 import { setFloorPlanDrawing } from "@/lib/rack/draw-flag";
 import { useRackStore } from "@/lib/rack/store";
@@ -97,7 +99,15 @@ export function FloorPlanView() {
   const panRef = useRef({ x: 0, y: 0 });
   const marqueeRef = useRef<MarqueeRect | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ dist: number; zoom: number; panX: number; panY: number } | null>(null);
+  const pinchRef = useRef<{
+    dist: number;
+    zoom: number;
+    panX: number;
+    panY: number;
+    midX: number;
+    midY: number;
+  } | null>(null);
+  const selectionAtGestureRef = useRef<FloorPlanItem[] | null>(null);
   const dragRef = useRef<{
     kind: "marquee" | "group" | "pan" | "box";
     pointerId: number;
@@ -234,11 +244,16 @@ export function FloorPlanView() {
       const factor = ev.deltaY > 0 ? 0.9 : 1.1;
       setZoom(zoomRef.current * factor, pos);
     };
+    const blockTouchScroll = (ev: TouchEvent) => {
+      if (ev.cancelable) ev.preventDefault();
+    };
     canvas?.addEventListener("wheel", onNativeWheel, { passive: false });
+    canvas?.addEventListener("touchmove", blockTouchScroll, { passive: false });
     return () => {
       unsub();
       ro.disconnect();
       canvas?.removeEventListener("wheel", onNativeWheel);
+      canvas?.removeEventListener("touchmove", blockTouchScroll);
     };
   }, []);
 
@@ -382,7 +397,7 @@ export function FloorPlanView() {
       } else if (item.type === "feature") {
         const feature = state.buildingFeatures.find((entry) => entry.id === item.featureId);
         if (feature) starts.push({ item, xFt: feature.xFt, yFt: feature.yFt });
-      } else {
+      } else if (item.type === "wall") {
         const origin = state.facility.interiorWalls?.find((wall) => wall.id === item.wallId)
           ?.points[0];
         if (origin) starts.push({ item, xFt: origin.xFt, yFt: origin.yFt });
@@ -416,21 +431,89 @@ export function FloorPlanView() {
     }
     const ft = canvasToFeet(pos.x, pos.y, viewRef.current);
     const state = useRackStore.getState();
-    const wallId = hitInteriorWall(
-      ft,
-      state.facility.interiorWalls ?? [],
-      Math.max(1.25, 12 / viewRef.current.scale),
-    );
     const hit =
-      wallId ||
       hitTestFloorPlan(
         ft.xFt,
         ft.yFt,
         state.groups,
         state.safetyElements,
         state.buildingFeatures,
-      );
+      ) ?? itemUnderPointer(ft, viewRef.current.scale, pointerType);
     canvas.style.cursor = hit ? "default" : "grab";
+  }
+
+  function coarsePointer(pointerType: string) {
+    return pointerType === "touch" || pointerType === "pen";
+  }
+
+  function itemUnderPointer(
+    ft: PlanPoint,
+    scale: number,
+    pointerType: string,
+  ): FloorPlanItem | null {
+    const hit = hitWallSegment(
+      ft,
+      useRackStore.getState().facility,
+      wallHitToleranceFt(scale, coarsePointer(pointerType)),
+    );
+    if (!hit) return null;
+    if (hit.kind === "outline") return { type: "outline", segment: hit.segment };
+    if (!hit.wallId) return null;
+    return { type: "wall", wallId: hit.wallId, segment: hit.segment };
+  }
+
+  function rememberSelection() {
+    if (selectionAtGestureRef.current) return;
+    selectionAtGestureRef.current = [...useRackStore.getState().selectedItems];
+  }
+
+  function cancelActiveGesture() {
+    if (dragRef.current?.kind === "group") useRackStore.getState().cancelDragHistory();
+    const previous = selectionAtGestureRef.current;
+    dragRef.current = null;
+    marqueeRef.current = null;
+    if (gestureRef.current === "draw") gestureRef.current = null;
+    if (previous) useRackStore.getState().setSelectedItems(previous);
+  }
+
+  function beginTwoFinger() {
+    const pts = [...pointersRef.current.values()];
+    if (pts.length < 2) return;
+    cancelActiveGesture();
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    pinchRef.current = {
+      dist,
+      zoom: zoomRef.current,
+      panX: panRef.current.x,
+      panY: panRef.current.y,
+      midX: (pts[0].x + pts[1].x) / 2,
+      midY: (pts[0].y + pts[1].y) / 2,
+    };
+    gestureRef.current = "pinch";
+  }
+
+  function applyTwoFinger() {
+    const pinch = pinchRef.current;
+    const wrap = wrapRef.current;
+    if (!pinch || !wrap) return;
+    const pts = [...pointersRef.current.values()];
+    if (pts.length < 2) return;
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+    const facility = useRackStore.getState().facility;
+    const next = planGestureCamera(
+      pinch,
+      midX,
+      midY,
+      dist,
+      wrap.clientWidth,
+      wrap.clientHeight,
+      facility,
+    );
+    zoomRef.current = next.zoom;
+    panRef.current = { x: next.panX, y: next.panY };
+    redraw();
   }
 
   function beginPan(
@@ -470,7 +553,7 @@ export function FloorPlanView() {
     const already = isItemSelected(hit, state.selectedItems);
     const selection = already ? state.selectedItems : [hit];
     if (!already) setSelectedItems(selection);
-    if (hit.type === "wall" && e.pointerType !== "mouse") {
+    if (hit.type === "outline" || (hit.type === "wall" && e.pointerType !== "mouse")) {
       redraw();
       return;
     }
@@ -537,6 +620,13 @@ export function FloorPlanView() {
       activePointers: pointersRef.current.size,
     });
 
+    if (action === "pinch") {
+      beginTwoFinger();
+      return;
+    }
+
+    if (pointersRef.current.size === 1) rememberSelection();
+
     if (action === "draw") {
       gestureRef.current = "draw";
       const view = viewRef.current;
@@ -545,40 +635,21 @@ export function FloorPlanView() {
       return;
     }
 
-    if (action === "pinch") {
-      if (dragRef.current?.kind === "group") useRackStore.getState().endDragHistory();
-      gestureRef.current = "pinch";
-      const pts = [...pointersRef.current.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      pinchRef.current = {
-        dist,
-        zoom: zoomRef.current,
-        panX: panRef.current.x,
-        panY: panRef.current.y,
-      };
-      dragRef.current = null;
-      marqueeRef.current = null;
+    const view = viewRef.current;
+    if (!view || action === "ignore") {
+      pointersRef.current.delete(e.pointerId);
       return;
     }
-
-    const view = viewRef.current;
-    if (!view || action === "ignore") return;
     const ft = canvasToFeet(pos.x, pos.y, view);
     const state = useRackStore.getState();
-    const wallId = hitInteriorWall(
-      ft,
-      state.facility.interiorWalls ?? [],
-      Math.max(1.25, 12 / view.scale),
-    );
-    const hit: FloorPlanItem | null = wallId
-      ? { type: "wall", wallId }
-      : hitTestFloorPlan(
-          ft.xFt,
-          ft.yFt,
-          state.groups,
-          state.safetyElements,
-          state.buildingFeatures,
-        );
+    const hit: FloorPlanItem | null =
+      hitTestFloorPlan(
+        ft.xFt,
+        ft.yFt,
+        state.groups,
+        state.safetyElements,
+        state.buildingFeatures,
+      ) ?? itemUnderPointer(ft, view.scale, e.pointerType);
 
     if (action === "pan") {
       beginPan(e, pos, ft, false);
@@ -610,7 +681,6 @@ export function FloorPlanView() {
       starts: [],
     };
     marqueeRef.current = { x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y };
-    if (!(e.ctrlKey || e.metaKey)) clearSelection();
     e.currentTarget.setPointerCapture(e.pointerId);
     redraw();
   }
@@ -621,20 +691,18 @@ export function FloorPlanView() {
       pointersRef.current.set(e.pointerId, pos);
     }
 
-    if (drawRef.current && pointersRef.current.size < 2) {
-      const viewNow = viewRef.current;
-      if (!viewNow) return;
-      updateDraftHover(canvasToFeet(pos.x, pos.y, viewNow), e.shiftKey);
+    if (pointersRef.current.size >= 2 || gestureRef.current === "pinch") {
+      if (pointersRef.current.size >= 2) {
+        if (!pinchRef.current) beginTwoFinger();
+        applyTwoFinger();
+      }
       return;
     }
 
-    if (pointersRef.current.size >= 2 && pinchRef.current) {
-      const pts = [...pointersRef.current.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-      if (pinchRef.current.dist > 4) {
-        setZoom(pinchRef.current.zoom * (dist / pinchRef.current.dist), mid);
-      }
+    if (drawRef.current) {
+      const viewNow = viewRef.current;
+      if (!viewNow) return;
+      updateDraftHover(canvasToFeet(pos.x, pos.y, viewNow), e.shiftKey);
       return;
     }
 
@@ -668,8 +736,20 @@ export function FloorPlanView() {
 
   function onPointerUp(e: ReactPointerEvent<HTMLCanvasElement>) {
     const pos = pointerPos(e);
+    const wasPinch = gestureRef.current === "pinch";
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (wasPinch) {
+      dragRef.current = null;
+      marqueeRef.current = null;
+      if (pointersRef.current.size === 0) {
+        gestureRef.current = null;
+        selectionAtGestureRef.current = null;
+      }
+      syncCursor(e.pointerType, pos, null);
+      redraw();
+      return;
+    }
     if (
       drawRef.current &&
       gestureRef.current === "draw" &&
@@ -677,6 +757,7 @@ export function FloorPlanView() {
     ) {
       placeDrawPoint();
       gestureRef.current = null;
+      selectionAtGestureRef.current = null;
       return;
     }
     if (pointersRef.current.size === 0) gestureRef.current = null;
@@ -684,7 +765,9 @@ export function FloorPlanView() {
     const drag = dragRef.current;
     const view = viewRef.current;
     if (!drag || drag.pointerId !== e.pointerId) {
+      if (pointersRef.current.size === 0) selectionAtGestureRef.current = null;
       syncCursor(e.pointerType, pos, null);
+      redraw();
       return;
     }
 
@@ -701,6 +784,8 @@ export function FloorPlanView() {
           state.buildingFeatures,
         );
         setSelectedItems(mergeFloorPlanSelection(state.selectedItems, hits, drag.additive));
+      } else if (!drag.additive) {
+        clearSelection();
       }
     }
 
@@ -735,6 +820,7 @@ export function FloorPlanView() {
     if (drag.kind === "group") useRackStore.getState().endDragHistory();
     marqueeRef.current = null;
     dragRef.current = null;
+    if (pointersRef.current.size === 0) selectionAtGestureRef.current = null;
     syncCursor(e.pointerType, pos, null);
     redraw();
   }
@@ -805,13 +891,17 @@ export function FloorPlanView() {
     };
   }, []);
 
+  const wallCount = selected.filter((item) => item.type === "wall" || item.type === "outline").length;
+  const wallOnly = selected.length > 0 && wallCount === selected.length;
+  const deleteLabel = wallOnly ? (wallCount > 1 ? "Delete walls" : "Delete wall") : "Delete";
+
   const selectedMeta = (() => {
     if (selected.length === 0) return null;
     if (selected.length > 1) {
       const racks = selected.filter((i) => i.type === "rack").length;
       const bars = selected.filter((i) => i.type === "safety").length;
       const feats = selected.filter((i) => i.type === "feature").length;
-      const walls = selected.filter((i) => i.type === "wall").length;
+      const walls = selected.filter((i) => i.type === "wall" || i.type === "outline").length;
       const parts = [];
       if (racks) parts.push(`${racks} row${racks > 1 ? "s" : ""}`);
       if (bars) parts.push(`${bars} barrier${bars > 1 ? "s" : ""}`);
@@ -831,7 +921,8 @@ export function FloorPlanView() {
       if (!feature) return null;
       return `${feature.label} · ${Math.round(feature.rotation)}°`;
     }
-    if (item.type === "wall") return "Interior wall";
+    if (item.type === "wall") return "Wall";
+    if (item.type === "outline") return "Outer wall";
     const el = safety[item.safetyIndex];
     if (!el) return null;
     const names: Record<SafetyType, string> = {
@@ -1026,7 +1117,7 @@ export function FloorPlanView() {
 
       <div
         ref={wrapRef}
-        className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-paper"
+        className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border border-border bg-paper"
       >
         <canvas
           ref={canvasRef}
@@ -1042,11 +1133,13 @@ export function FloorPlanView() {
           {capacity.visibleTotal.toLocaleString()} positions
         </div>
         <div className="pointer-events-none absolute top-3 left-3 hidden max-w-[min(100%-6rem,28rem)] rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[10px] text-muted shadow-lg sm:block">
-          Left-drag empty space to pan · right-drag to box select · Shift or Ctrl+right-drag adds ·
-          drag a selected item to move the group · scroll to zoom
+          Click a wall to select it · left-drag empty space to pan · right-drag to box select ·
+          Delete removes the selection · scroll to zoom
         </div>
         {drawSession ? null : (
-          <div className="absolute right-3 bottom-3 flex flex-col gap-1.5 sm:hidden">
+          <div
+            className={`absolute right-3 flex flex-col gap-1.5 sm:hidden ${selectedMeta ? "bottom-36" : "bottom-3"}`}
+          >
             <button
               type="button"
               onClick={() => addSafetyBarrier("guard_rail_single")}
@@ -1083,14 +1176,16 @@ export function FloorPlanView() {
             <button
               type="button"
               onClick={deleteSelectedItems}
-              className="inline-flex h-11 items-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger"
+              className={`inline-flex h-11 items-center justify-center gap-1 rounded-md border border-danger/40 bg-danger/15 px-3 font-semibold text-danger ${
+                wallOnly ? "w-full sm:w-auto" : ""
+              }`}
             >
-              <Trash2 className="size-4" /> Delete
+              <Trash2 className="size-4" /> {deleteLabel}
             </button>
           </div>
         ) : (
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[11px] text-muted shadow-lg sm:hidden">
-            Drag empty space to select several · pinch to zoom
+            Tap a wall, then Delete wall · two fingers pan and zoom
           </div>
         )}
       </div>
@@ -1102,20 +1197,16 @@ function SelectedWallLengths({ item }: { item: FloorPlanItem }) {
   const walls = useRackStore((s) => s.facility.interiorWalls);
   if (item.type !== "wall") return null;
   const wall = (walls ?? []).find((entry) => entry.id === item.wallId);
-  if (!wall) return null;
-  const segments = wall.points.slice(1).map((point, index) => ({
-    key: `${wall.id}-${index}`,
-    feet: planDistance(wall.points[index], point),
-    onCommit: (feet: number) => setWallSegmentLength(wall.id, index, feet),
-  }));
-  return segments.map((segment, index) => (
+  const start = wall?.points[item.segment];
+  const end = wall?.points[item.segment + 1];
+  if (!wall || !start || !end) return null;
+  return (
     <LengthField
-      key={segment.key}
-      feet={segment.feet}
-      label={segments.length > 1 ? `Wall segment ${index + 1}` : "Wall length"}
-      onCommit={segment.onCommit}
+      feet={planDistance(start, end)}
+      label="Wall length"
+      onCommit={(feet) => setWallSegmentLength(wall.id, item.segment, feet)}
     />
-  ));
+  );
 }
 
 function setWallSegmentLength(wallId: string, index: number, feet: number) {

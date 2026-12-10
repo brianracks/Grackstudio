@@ -10,7 +10,7 @@ import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./gu
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { sameFloorPlanItem } from "./plan-select";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
-import { sanitizeFacility, sanitizeOutline } from "./plan-draw";
+import { deleteWallSegments, sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { designFingerprint, findDesign, freshDesignSnapshot, loadProjectLibrary, migrateRackPersistState } from "./projects";
 import { refreshPartNumbers } from "./part-numbers";
 import { alignUnitPrices, setPriceAnchor } from "./steel";
@@ -166,6 +166,8 @@ interface RackActions {
   redo: () => void;
   beginDragHistory: () => void;
   endDragHistory: () => void;
+  /** Drop an in-progress drag without writing it into the undo stack. */
+  cancelDragHistory: () => void;
 }
 
 interface DesignDoc {
@@ -241,6 +243,7 @@ function getItemPos(
     const origin = walls.find((wall) => wall.id === item.wallId)?.points[0];
     return origin ? { xFt: origin.xFt, yFt: origin.yFt } : null;
   }
+  if (item.type === "outline") return null;
   const feature = features.find((entry) => entry.id === item.featureId);
   return feature ? { xFt: feature.xFt, yFt: feature.yFt } : null;
 }
@@ -369,6 +372,7 @@ export const useRackStore = create<RackStore>()(
           patch.outline === undefined
         ) {
           facility.outline = null;
+          facility.omittedOutline = [];
         }
         const groups =
           patch.aisleWidthFt !== undefined
@@ -408,6 +412,7 @@ export const useRackStore = create<RackStore>()(
             widthFt,
             lengthFt,
             outline: outline.map((point) => shift(point.xFt, point.yFt)),
+            omittedOutline: [],
             interiorWalls: (facility.interiorWalls ?? []).map((wall) => ({
               ...wall,
               points: wall.points.map((point) => shift(point.xFt, point.yFt)),
@@ -535,7 +540,7 @@ export const useRackStore = create<RackStore>()(
                 })),
               };
             });
-          } else {
+          } else if (item.type === "feature") {
             nextFeatures = nextFeatures.map((feature) => {
               if (feature.id !== item.featureId) return feature;
               const moved = { ...feature, xFt: nx, yFt: ny };
@@ -579,7 +584,7 @@ export const useRackStore = create<RackStore>()(
       rotateSelected: (angleDeg = 45) => {
         const { selectedItems, groups, safetyElements, buildingFeatures } = get();
         if (selectedItems.length === 0) return;
-        if (selectedItems.every((item) => item.type === "wall")) return;
+        if (selectedItems.every((item) => item.type === "wall" || item.type === "outline")) return;
         let nextGroups = groups;
         let nextSafety = safetyElements;
         let nextFeatures = buildingFeatures;
@@ -654,27 +659,14 @@ export const useRackStore = create<RackStore>()(
           return { ...g, numRows: rowLayouts.length, rowLayouts };
         });
 
-        const wallIds = new Set(
-          selectedItems
-            .filter((item): item is Extract<FloorPlanItem, { type: "wall" }> => item.type === "wall")
-            .map((item) => item.wallId),
-        );
+        const nextFacility = deleteWallSegments(facility, selectedItems);
         const racksRemoved = rackByGroup.size > 0;
 
         setDesign({
           groups: racksRemoved ? layout(nextGroups, facility.aisleWidthFt) : groups,
           safetyElements: nextSafety,
           buildingFeatures: nextFeatures,
-          ...(wallIds.size > 0
-            ? {
-                facility: {
-                  ...facility,
-                  interiorWalls: (facility.interiorWalls ?? []).filter(
-                    (wall) => !wallIds.has(wall.id),
-                  ),
-                },
-              }
-            : {}),
+          ...(nextFacility !== facility ? { facility: nextFacility } : {}),
           selectedItems: [],
         });
       },
@@ -1128,6 +1120,19 @@ export const useRackStore = create<RackStore>()(
           undoStack: history.past,
           redoStack: history.future,
           dragOrigin: null,
+        });
+      },
+
+      cancelDragHistory: () => {
+        const current = get();
+        const origin = current.dragOrigin;
+        if (!origin) return;
+        set({
+          ...origin,
+          undoStack: current.undoStack,
+          redoStack: current.redoStack,
+          dragOrigin: null,
+          selectedItems: current.selectedItems,
         });
       },
     };
