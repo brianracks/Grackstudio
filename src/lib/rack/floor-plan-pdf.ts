@@ -10,8 +10,11 @@ import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
 import { drawRotatedLabel } from "./pdf-label.ts";
 import { drawRackElevations } from "./pdf-elevation.ts";
 import {
+  exteriorLoop,
+  exteriorSegments,
   formatPlanLength,
   planCentroid,
+  planDistance,
   planSegmentLengths,
   segmentLabelPose,
 } from "./plan-draw.ts";
@@ -185,18 +188,15 @@ function drawBoundary(
   toPage: (xFt: number, yFt: number) => { x: number; y: number },
   facility: Facility,
 ) {
-  const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
-  const corners: PlanPoint[] = outline ?? [
-    { xFt: 0, yFt: 0 },
-    { xFt: facility.widthFt, yFt: 0 },
-    { xFt: facility.widthFt, yFt: facility.lengthFt },
-    { xFt: 0, yFt: facility.lengthFt },
-  ];
   doc.setDrawColor(2, 132, 199);
   doc.setLineWidth(2.4);
   doc.setLineCap("round");
   doc.setLineJoin("round");
-  strokeClosed(doc, toPage, corners);
+  for (const segment of exteriorSegments(facility)) {
+    const a = toPage(segment.a.xFt, segment.a.yFt);
+    const b = toPage(segment.b.xFt, segment.b.yFt);
+    doc.line(a.x, a.y, b.x, b.y);
+  }
 
   for (const wall of facility.interiorWalls ?? []) {
     doc.setDrawColor(156, 163, 175);
@@ -507,18 +507,14 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput): number {
     doc.text("Walls", MARGIN, y);
     doc.setFont("helvetica", "normal");
     y += 14;
-    const exterior =
-      input.facility.outline && input.facility.outline.length >= 3
-        ? input.facility.outline
-        : [
-            { xFt: 0, yFt: 0 },
-            { xFt: input.facility.widthFt, yFt: 0 },
-            { xFt: input.facility.widthFt, yFt: input.facility.lengthFt },
-            { xFt: 0, yFt: input.facility.lengthFt },
-          ];
+    const exteriorLengths = exteriorSegments(input.facility).map((segment) =>
+      planDistance(segment.a, segment.b),
+    );
     if (y <= PAGE_H - MARGIN) {
       doc.text(
-        `Exterior  ${planSegmentLengths(exterior, true).map(formatPlanLength).join("  ·  ")}`,
+        exteriorLengths.length > 0
+          ? `Exterior  ${exteriorLengths.map(formatPlanLength).join("  ·  ")}`
+          : "No exterior walls.",
         MARGIN,
         y,
       );
@@ -592,14 +588,11 @@ function drawWallLabels(
   scale: number,
   inside: PlanPoint,
 ) {
-  const outline = facility.outline && facility.outline.length >= 3 ? facility.outline : null;
-  const corners: PlanPoint[] = outline ?? [
-    { xFt: 0, yFt: 0 },
-    { xFt: facility.widthFt, yFt: 0 },
-    { xFt: facility.widthFt, yFt: facility.lengthFt },
-    { xFt: 0, yFt: facility.lengthFt },
-  ];
-  labelSegments(doc, toPage, corners, true, outline ? planCentroid(outline) : inside, scale);
+  const loop = exteriorLoop(facility);
+  const labelInside = loop.length >= 3 ? planCentroid(loop) : inside;
+  for (const segment of exteriorSegments(facility)) {
+    labelSegments(doc, toPage, [segment.a, segment.b], false, labelInside, scale);
+  }
   for (const wall of facility.interiorWalls ?? []) {
     labelSegments(doc, toPage, wall.points, false, inside, scale);
   }

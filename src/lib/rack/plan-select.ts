@@ -55,7 +55,10 @@ export function sameFloorPlanItem(a: FloorPlanItem, b: FloorPlanItem): boolean {
     return a.featureId === b.featureId;
   }
   if (a.type === "wall" && b.type === "wall") {
-    return a.wallId === b.wallId;
+    return a.wallId === b.wallId && a.segment === b.segment;
+  }
+  if (a.type === "outline" && b.type === "outline") {
+    return a.segment === b.segment;
   }
   return false;
 }
@@ -242,12 +245,11 @@ export function itemsInBox(
     .filter((entry) => boundsOverlap(entry.box, rect))
     .map((entry) => entry.item);
   for (const wall of walls) {
-    if (wall.points.length < 2) continue;
-    const crosses = wall.points.some((point, index) => {
-      if (index === 0) return pointInRect(point.xFt, point.yFt, rect);
-      return segmentHitsRect(wall.points[index - 1], point, rect);
-    });
-    if (crosses) hits.push({ type: "wall", wallId: wall.id });
+    for (let index = 1; index < wall.points.length; index++) {
+      if (segmentHitsRect(wall.points[index - 1], wall.points[index], rect)) {
+        hits.push({ type: "wall", wallId: wall.id, segment: index - 1 });
+      }
+    }
   }
   return hits;
 }

@@ -1,3 +1,4 @@
+import { exteriorSegments } from "./plan-draw.ts";
 import type {
   BuildingFeature,
   BuildingFeatureKind,
@@ -416,7 +417,7 @@ function wantsWall(kind: BuildingFeatureKind): boolean {
 
 export function snapFeatureToWall(
   feature: Pick<BuildingFeature, "kind" | "size" | "manDoor" | "xFt" | "yFt" | "rotation">,
-  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline">,
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "omittedOutline">,
   maxDistFt = WALL_SNAP_FT,
 ): { xFt: number; yFt: number; rotation: number } {
   if (!wantsWall(feature.kind)) {
@@ -425,11 +426,9 @@ export function snapFeatureToWall(
   const loop = buildingLoop(facility);
   const center = centroid(loop);
   let best: { xFt: number; yFt: number; dist: number; a: PlanPoint; b: PlanPoint } | null = null;
-  for (let i = 0; i < loop.length; i++) {
-    const a = loop[i];
-    const b = loop[(i + 1) % loop.length];
-    const hit = closestOnSegment(feature, a, b);
-    if (!best || hit.dist < best.dist) best = { ...hit, a, b };
+  for (const segment of exteriorSegments(facility)) {
+    const hit = closestOnSegment(feature, segment.a, segment.b);
+    if (!best || hit.dist < best.dist) best = { ...hit, a: segment.a, b: segment.b };
   }
   if (!best || best.dist > maxDistFt) {
     return { xFt: feature.xFt, yFt: feature.yFt, rotation: feature.rotation };
@@ -525,13 +524,12 @@ export interface WallPiece {
 }
 
 export function exteriorWallSegments(
-  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline">,
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "omittedOutline">,
 ): WallSegment[] {
-  const loop = buildingLoop(facility);
-  return loop.map((a, index) => ({
-    id: `ext-${index}`,
-    a,
-    b: loop[(index + 1) % loop.length],
+  return exteriorSegments(facility).map((segment) => ({
+    id: `ext-${segment.index}`,
+    a: segment.a,
+    b: segment.b,
     thicknessIn: EXTERIOR_WALL_IN,
   }));
 }

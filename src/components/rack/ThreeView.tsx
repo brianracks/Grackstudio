@@ -803,6 +803,21 @@ function PauseWhenHidden() {
   return null;
 }
 
+/** Keep a two-finger pan from scrolling or zooming the page behind the studio. */
+function BlockBrowserGestures() {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const block = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    const el = gl.domElement;
+    el.style.touchAction = "none";
+    el.addEventListener("touchmove", block, { passive: false });
+    return () => el.removeEventListener("touchmove", block);
+  }, [gl]);
+  return null;
+}
+
 function isPhoneWebgl(): boolean {
   if (typeof window === "undefined") return false;
   return (
@@ -824,7 +839,7 @@ export function ThreeView() {
   const [resetKey, setResetKey] = useState(0);
 
   return (
-    <div className="relative min-h-0 flex-1 bg-paper">
+    <div className="relative min-h-0 flex-1 touch-none bg-paper">
       <Canvas
         className="touch-none"
         frameloop="demand"
@@ -846,18 +861,23 @@ export function ThreeView() {
         <OrbitControls
           makeDefault
           enableDamping
+          enablePan
           dampingFactor={0.08}
           autoRotate={autoRotate}
           autoRotateSpeed={0.6}
           minDistance={60}
           maxDistance={40000}
+          touches={{ ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }}
         />
+        <BlockBrowserGestures />
         <PauseWhenHidden />
         <CameraRig resetKey={resetKey} />
       </Canvas>
       <div className="no-print absolute top-4 left-4 max-w-[min(100%-2rem,20rem)] rounded-xl border border-border bg-background/92 p-3 text-xs shadow-xl">
         <div className="font-semibold">3D camera</div>
-        <p className="mt-1 text-muted">Drag to orbit · scroll to zoom · right-drag to pan</p>
+        <p className="mt-1 text-muted">
+          Drag to orbit · scroll or pinch to zoom · two fingers pan
+        </p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button
             type="button"

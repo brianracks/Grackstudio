@@ -1,4 +1,4 @@
-import type { Facility, InteriorWall, PlanPoint } from "./types";
+import type { Facility, FloorPlanItem, InteriorWall, PlanPoint } from "./types";
 
 /** The floor-plan grid is drawn every 10 ft. New wall points land on whole inches. */
 export const PLAN_GRID_FT = 10;
@@ -220,12 +220,66 @@ export function sanitizeInteriorWalls(raw: unknown): InteriorWall[] {
   return walls;
 }
 
+/** The closed exterior loop: a custom outline, or the width × length rectangle. */
+export function exteriorLoop(
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline">,
+): PlanPoint[] {
+  if (facility.outline && facility.outline.length >= 3) return facility.outline;
+  return [
+    { xFt: 0, yFt: 0 },
+    { xFt: facility.widthFt, yFt: 0 },
+    { xFt: facility.widthFt, yFt: facility.lengthFt },
+    { xFt: 0, yFt: facility.lengthFt },
+  ];
+}
+
+/** Drop indexes that do not name an edge of the current exterior loop. */
+export function sanitizeOmittedOutline(raw: unknown, segmentCount: number): number[] {
+  if (!Array.isArray(raw) || segmentCount <= 0) return [];
+  const kept = new Set<number>();
+  for (const value of raw) {
+    if (typeof value !== "number" || !Number.isInteger(value)) continue;
+    if (value < 0 || value >= segmentCount) continue;
+    kept.add(value);
+  }
+  return [...kept].sort((a, b) => a - b);
+}
+
 export function sanitizeFacility(facility: Facility): Facility {
-  return {
+  const outline = sanitizeOutline(facility.outline);
+  const next: Facility = {
     ...facility,
-    outline: sanitizeOutline(facility.outline),
+    outline,
     interiorWalls: sanitizeInteriorWalls(facility.interiorWalls),
   };
+  return {
+    ...next,
+    omittedOutline: sanitizeOmittedOutline(facility.omittedOutline, exteriorLoop(next).length),
+  };
+}
+
+export interface ExteriorSegment {
+  index: number;
+  a: PlanPoint;
+  b: PlanPoint;
+}
+
+/** Exterior edges that are still standing, in loop order. */
+export function exteriorSegments(
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "omittedOutline">,
+): ExteriorSegment[] {
+  const loop = exteriorLoop(facility);
+  const omitted = new Set(sanitizeOmittedOutline(facility.omittedOutline, loop.length));
+  const segments: ExteriorSegment[] = [];
+  for (let index = 0; index < loop.length; index++) {
+    if (omitted.has(index)) continue;
+    segments.push({
+      index,
+      a: loop[index],
+      b: loop[(index + 1) % loop.length],
+    });
+  }
+  return segments;
 }
 
 export function distanceToPlanSegment(point: PlanPoint, a: PlanPoint, b: PlanPoint): number {
@@ -254,6 +308,161 @@ export function hitInteriorWall(
     }
   }
   return best;
+}
+
+/**
+ * How far, in feet, a tap can miss a wall and still select it.
+ * Touch uses a finger-sized pixel radius, capped so a zoomed-out plan
+ * does not select a wall across the building.
+ */
+export function wallHitToleranceFt(pxPerFt: number, coarse: boolean): number {
+  const pixels = coarse ? 36 : 12;
+  const raw = pixels / Math.max(pxPerFt, 0.001);
+  return Math.min(coarse ? 8 : 3, Math.max(coarse ? 1.75 : 0.6, raw));
+}
+
+export interface WallSegmentHit {
+  kind: "interior" | "outline";
+  wallId: string | null;
+  segment: number;
+  distanceFt: number;
+}
+
+/** Nearest standing wall segment. Interior walls win a tie with the outline. */
+export function hitWallSegment(
+  point: PlanPoint,
+  facility: Pick<Facility, "widthFt" | "lengthFt" | "outline" | "interiorWalls" | "omittedOutline">,
+  toleranceFt: number,
+): WallSegmentHit | null {
+  let best: WallSegmentHit | null = null;
+  const consider = (candidate: WallSegmentHit) => {
+    if (!(candidate.distanceFt <= toleranceFt)) return;
+    if (!best || candidate.distanceFt < best.distanceFt - 1e-6) {
+      best = candidate;
+      return;
+    }
+    const tie = Math.abs(candidate.distanceFt - best.distanceFt) <= 0.05;
+    if (tie && candidate.kind === "interior" && best.kind === "outline") best = candidate;
+  };
+  for (const segment of exteriorSegments(facility)) {
+    if (planDistance(segment.a, segment.b) < 1e-6) continue;
+    consider({
+      kind: "outline",
+      wallId: null,
+      segment: segment.index,
+      distanceFt: distanceToPlanSegment(point, segment.a, segment.b),
+    });
+  }
+  for (const wall of facility.interiorWalls ?? []) {
+    for (let index = 1; index < wall.points.length; index++) {
+      const a = wall.points[index - 1];
+      const b = wall.points[index];
+      if (planDistance(a, b) < 1e-6) continue;
+      consider({
+        kind: "interior",
+        wallId: wall.id,
+        segment: index - 1,
+        distanceFt: distanceToPlanSegment(point, a, b),
+      });
+    }
+  }
+  return best;
+}
+
+export function createWallId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `wall-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function samePoints(a: PlanPoint[], b: PlanPoint[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((point, index) => point.xFt === b[index].xFt && point.yFt === b[index].yFt);
+}
+
+/** Keep each run of segments that was not removed. A middle cut splits the wall. */
+function chainsAfterRemoval(points: PlanPoint[], removed: Set<number>): PlanPoint[][] {
+  const chains: PlanPoint[][] = [];
+  let current: PlanPoint[] = [];
+  for (let index = 0; index < points.length - 1; index++) {
+    if (removed.has(index)) {
+      if (current.length >= 2) chains.push(current);
+      current = [];
+      continue;
+    }
+    if (current.length === 0) current.push(points[index]);
+    current.push(points[index + 1]);
+  }
+  if (current.length >= 2) chains.push(current);
+  return chains;
+}
+
+/**
+ * Remove the selected wall segments and nothing else.
+ * An interior run splits where a middle segment is removed.
+ * An exterior edge is marked omitted; the building size stays.
+ * Returns the same facility when nothing applicable was selected.
+ */
+export function deleteWallSegments(
+  facility: Facility,
+  selected: FloorPlanItem[],
+  newId: () => string = createWallId,
+): Facility {
+  const byWall = new Map<string, Set<number>>();
+  const outline = new Set<number>();
+  for (const item of selected) {
+    if (item.type === "wall" && Number.isInteger(item.segment) && item.segment >= 0) {
+      const set = byWall.get(item.wallId) ?? new Set<number>();
+      set.add(item.segment);
+      byWall.set(item.wallId, set);
+    } else if (item.type === "outline" && Number.isInteger(item.segment) && item.segment >= 0) {
+      outline.add(item.segment);
+    }
+  }
+  if (byWall.size === 0 && outline.size === 0) return facility;
+
+  let interiorChanged = false;
+  let nextWalls = facility.interiorWalls ?? [];
+  if (byWall.size > 0) {
+    const rebuilt: InteriorWall[] = [];
+    for (const wall of nextWalls) {
+      const remove = byWall.get(wall.id);
+      if (!remove || remove.size === 0) {
+        rebuilt.push(wall);
+        continue;
+      }
+      const chains = chainsAfterRemoval(wall.points, remove);
+      if (
+        chains.length === 1 &&
+        chains[0].length === wall.points.length &&
+        samePoints(chains[0], wall.points)
+      ) {
+        rebuilt.push(wall);
+        continue;
+      }
+      interiorChanged = true;
+      chains.forEach((points, index) => {
+        rebuilt.push({ id: index === 0 ? wall.id : newId(), points });
+      });
+    }
+    nextWalls = rebuilt;
+  }
+
+  const loopCount = exteriorLoop(facility).length;
+  const existing = new Set(sanitizeOmittedOutline(facility.omittedOutline, loopCount));
+  let outlineChanged = false;
+  for (const index of outline) {
+    if (index >= loopCount || existing.has(index)) continue;
+    existing.add(index);
+    outlineChanged = true;
+  }
+  if (!interiorChanged && !outlineChanged) return facility;
+  return {
+    ...facility,
+    ...(interiorChanged ? { interiorWalls: nextWalls } : {}),
+    ...(outlineChanged ? { omittedOutline: [...existing].sort((a, b) => a - b) } : {}),
+  };
 }
 
 export function closeToleranceFt(scale: number): number {

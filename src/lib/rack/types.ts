@@ -57,7 +57,8 @@ export type FloorPlanItem =
   | { type: "rack"; groupIndex: number; rowIndex: number }
   | { type: "safety"; safetyIndex: number }
   | { type: "feature"; featureId: string }
-  | { type: "wall"; wallId: string };
+  | { type: "wall"; wallId: string; segment: number }
+  | { type: "outline"; segment: number };
 
 export type BuildingFeatureKind = "dock_door" | "man_door" | "column" | "elec_panel" | "fire_riser";
 
@@ -149,6 +150,12 @@ export interface Facility {
    * Points sit inside that rectangle, which is the outline's bounding box.
    */
   outline?: PlanPoint[] | null;
+  /**
+   * Exterior edges that were deleted. Index i runs from corner i to the next
+   * corner of the custom outline, or of the width × length rectangle when
+   * there is no outline. The corners stay so the building size does not change.
+   */
+  omittedOutline?: number[];
   interiorWalls?: InteriorWall[];
 }
 
