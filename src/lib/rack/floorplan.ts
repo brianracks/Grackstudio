@@ -7,6 +7,7 @@ import {
   featureMetrics,
   rackRuns,
 } from "./building-features";
+import { fenceLayout, resolvedGates } from "./chain-link";
 import { rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
 import { isItemSelected } from "./plan-select";
@@ -16,6 +17,7 @@ import { rackEndBars, rackRunPlan } from "./rack-plan";
 import type {
   BuildingFeature,
   BuildingFeatureKind,
+  ChainLinkFence,
   ConfigGroup,
   Facility,
   FloorPlanItem,
@@ -88,6 +90,14 @@ function selectedOutlineSegments(selected: FloorPlanItem[]): Set<number> {
   const hits = new Set<number>();
   for (const item of selected) {
     if (item.type === "outline") hits.add(item.segment);
+  }
+  return hits;
+}
+
+function selectedFenceSegments(selected: FloorPlanItem[], fenceId: string): Set<number> {
+  const hits = new Set<number>();
+  for (const item of selected) {
+    if (item.type === "fence" && item.fenceId === fenceId) hits.add(item.segment);
   }
   return hits;
 }
@@ -777,9 +787,10 @@ export function drawFloorPlan(
     marquee?: MarqueeRect | null;
     outline?: PlanPoint[] | null;
     interiorWalls?: InteriorWall[];
+    chainLinkFences?: ChainLinkFence[];
     selectedWallId?: string | null;
     draft?: {
-      kind: "outline" | "wall";
+      kind: "outline" | "wall" | "fence";
       points: PlanPoint[];
       hover: PlanPoint | null;
     } | null;
@@ -807,6 +818,7 @@ export function drawFloorPlan(
     marquee = null,
     outline = null,
     interiorWalls = [],
+    chainLinkFences = [],
     selectedWallId = null,
     draft = null,
     backdrop = null,
@@ -1006,9 +1018,198 @@ export function drawFloorPlan(
       ctx.fill();
     }
   }
+  for (const fence of chainLinkFences) {
+    const hits = selectedFenceSegments(selected, fence.id);
+    const layout = fenceLayout(fence.points, fence.gates ?? []);
+    const gates = resolvedGates(fence);
+    const selectedGateIds = new Set(
+      selected
+        .filter(
+          (item): item is Extract<FloorPlanItem, { type: "gate" }> =>
+            item.type === "gate" && item.fenceId === fence.id,
+        )
+        .map((item) => item.gateId),
+    );
+    for (let index = 1; index < fence.points.length; index++) {
+      const on = hits.has(index - 1);
+      const segA = fence.points[index - 1];
+      const segB = fence.points[index];
+      const segLenFt = Math.hypot(segB.xFt - segA.xFt, segB.yFt - segA.yFt);
+      if (segLenFt <= 0) continue;
+      // Solid stretches of this segment, with gate openings cut out.
+      const openings = gates
+        .filter((gate) => gate.segment === index - 1)
+        .map((gate) => ({ startFt: gate.startFt, endFt: gate.endFt }))
+        .sort((x, y) => x.startFt - y.startFt);
+      const stretches: Array<{ startFt: number; endFt: number }> = [];
+      let cursor = 0;
+      for (const opening of openings) {
+        if (opening.startFt > cursor) stretches.push({ startFt: cursor, endFt: opening.startFt });
+        cursor = Math.max(cursor, opening.endFt);
+      }
+      if (cursor < segLenFt) stretches.push({ startFt: cursor, endFt: segLenFt });
+      const atFt = (ft: number) =>
+        feetToCanvas(
+          {
+            xFt: segA.xFt + ((segB.xFt - segA.xFt) * ft) / segLenFt,
+            yFt: segA.yFt + ((segB.yFt - segA.yFt) * ft) / segLenFt,
+          },
+          view,
+        );
+      ctx.save();
+      ctx.lineCap = "round";
+      for (const stretch of stretches) {
+        const a = atFt(stretch.startFt);
+        const b = atFt(stretch.endFt);
+        if (on) {
+          ctx.strokeStyle = "rgba(180, 83, 9, 0.32)";
+          ctx.lineWidth = 16;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        // Chain-link reads as a dashed teal line with x-ticks.
+        ctx.strokeStyle = on ? "#b45309" : "#0f766e";
+        ctx.lineWidth = on ? 3 : 2.5;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1.2;
+        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+        const ticks = Math.floor(segLen / 14);
+        for (let t = 1; t < ticks; t++) {
+          const x = a.x + ((b.x - a.x) * t) / ticks;
+          const y = a.y + ((b.y - a.y) * t) / ticks;
+          ctx.beginPath();
+          ctx.moveTo(x - 3, y - 3);
+          ctx.lineTo(x + 3, y + 3);
+          ctx.moveTo(x + 3, y - 3);
+          ctx.lineTo(x - 3, y + 3);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    // Gates: leaf swung open ~60 degrees with its swing arc, label above.
+    for (const gate of gates) {
+      const on = selectedGateIds.has(gate.gate.id);
+      const color = on ? "#b45309" : "#0f766e";
+      const swing = (60 * Math.PI) / 180;
+      const leaves =
+        gate.widthFt >= 10
+          ? [
+              { hinge: gate.a, leafFt: gate.openingFt / 2, dir: 1 },
+              { hinge: gate.b, leafFt: gate.openingFt / 2, dir: -1 },
+            ]
+          : [{ hinge: gate.a, leafFt: gate.openingFt, dir: 1 }];
+      ctx.save();
+      if (on) {
+        const a = feetToCanvas(gate.a, view);
+        const b = feetToCanvas(gate.b, view);
+        ctx.strokeStyle = "rgba(180, 83, 9, 0.32)";
+        ctx.lineWidth = 16;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      for (const leaf of leaves) {
+        const hinge = feetToCanvas(leaf.hinge, view);
+        const leafPx = leaf.leafFt * view.scale;
+        const closedAngle = leaf.dir > 0 ? gate.angleRad : gate.angleRad + Math.PI;
+        const openAngle = closedAngle - leaf.dir * swing;
+        const tip = {
+          x: hinge.x + Math.cos(openAngle) * leafPx,
+          y: hinge.y + Math.sin(openAngle) * leafPx,
+        };
+        ctx.strokeStyle = color;
+        ctx.lineWidth = on ? 3 : 2.5;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(hinge.x, hinge.y);
+        ctx.lineTo(tip.x, tip.y);
+        ctx.stroke();
+        // Swing arc from closed to open.
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(hinge.x, hinge.y, leafPx, closedAngle, openAngle, leaf.dir > 0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const center = feetToCanvas(gate.center, view);
+      const label = `GATE ${gate.widthFt}'`;
+      ctx.font = "700 10px 'Source Code Pro', monospace";
+      const w = ctx.measureText(label).width + 8;
+      ctx.fillStyle = "rgba(240, 253, 250, 0.92)";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(center.x - w / 2, center.y - 26, w, 14, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#134e4a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, center.x, center.y - 18.5);
+      ctx.restore();
+    }
+    for (const post of layout.posts) {
+      const at = feetToCanvas(post.point, view);
+      const terminal = post.kind === "terminal";
+      const gatePost = post.kind === "gate";
+      ctx.fillStyle = terminal || gatePost ? "#134e4a" : "#14b8a6";
+      ctx.strokeStyle = "#f0fdfa";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, terminal || gatePost ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Height label on the longest segment.
+    let bestIdx = 0;
+    let bestLen = -1;
+    for (let index = 1; index < fence.points.length; index++) {
+      const len = Math.hypot(
+        fence.points[index].xFt - fence.points[index - 1].xFt,
+        fence.points[index].yFt - fence.points[index - 1].yFt,
+      );
+      if (len > bestLen) {
+        bestLen = len;
+        bestIdx = index - 1;
+      }
+    }
+    if (bestLen > 0) {
+      const a = feetToCanvas(fence.points[bestIdx], view);
+      const b = feetToCanvas(fence.points[bestIdx + 1], view);
+      const label = `CL ${fence.heightFt}'`;
+      ctx.save();
+      ctx.font = "700 10px 'Source Code Pro', monospace";
+      const w = ctx.measureText(label).width + 8;
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      ctx.fillStyle = "rgba(240, 253, 250, 0.92)";
+      ctx.strokeStyle = "#0f766e";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(mx - w / 2, my - 16, w, 14, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#134e4a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, mx, my - 8.5);
+      ctx.restore();
+    }
+  }
   if (draft && (draft.points.length > 0 || draft.hover)) {
     const chain = draft.hover ? [...draft.points, draft.hover] : draft.points;
-    const color = draft.kind === "outline" ? "#0284c7" : "#9ca3af";
+    const color = draft.kind === "outline" ? "#0284c7" : draft.kind === "fence" ? "#0f766e" : "#9ca3af";
     drawPlanChain(ctx, view, chain, false, color, draft.kind === "outline" ? 3 : 2);
     if (draft.kind === "outline" && draft.points.length > 0) {
       const first = feetToCanvas(draft.points[0], view);

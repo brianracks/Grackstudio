@@ -3,6 +3,7 @@ import { rowFootprint } from "./geometry.ts";
 import { guardRailBounds } from "./guard-rail.ts";
 import type {
   BuildingFeature,
+  ChainLinkFence,
   ConfigGroup,
   FloorPlanItem,
   InteriorWall,
@@ -56,6 +57,12 @@ export function sameFloorPlanItem(a: FloorPlanItem, b: FloorPlanItem): boolean {
   }
   if (a.type === "wall" && b.type === "wall") {
     return a.wallId === b.wallId && a.segment === b.segment;
+  }
+  if (a.type === "fence" && b.type === "fence") {
+    return a.fenceId === b.fenceId && a.segment === b.segment;
+  }
+  if (a.type === "gate" && b.type === "gate") {
+    return a.fenceId === b.fenceId && a.gateId === b.gateId;
   }
   if (a.type === "outline" && b.type === "outline") {
     return a.segment === b.segment;
@@ -239,6 +246,7 @@ export function itemsInBox(
   safety: SafetyElement[],
   features: BuildingFeature[] = [],
   walls: InteriorWall[] = [],
+  fences: ChainLinkFence[] = [],
 ): FloorPlanItem[] {
   if (!(rect.maxX > rect.minX) || !(rect.maxY > rect.minY)) return [];
   const hits = itemBounds(groups, safety, features)
@@ -248,6 +256,13 @@ export function itemsInBox(
     for (let index = 1; index < wall.points.length; index++) {
       if (segmentHitsRect(wall.points[index - 1], wall.points[index], rect)) {
         hits.push({ type: "wall", wallId: wall.id, segment: index - 1 });
+      }
+    }
+  }
+  for (const fence of fences) {
+    for (let index = 1; index < fence.points.length; index++) {
+      if (segmentHitsRect(fence.points[index - 1], fence.points[index], rect)) {
+        hits.push({ type: "fence", fenceId: fence.id, segment: index - 1 });
       }
     }
   }

@@ -15,10 +15,22 @@ import {
   type WallSegment,
 } from "@/lib/rack/building-features";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
+import {
+  fenceFabricSpans,
+  fenceLayout,
+  normalizeFenceHeight,
+  resolvedGates,
+} from "@/lib/rack/chain-link";
 import { guardRailPath } from "@/lib/rack/guard-rail";
 import { palletLoads } from "@/lib/rack/pallet-loads";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
-import type { BuildingFeature, ConfigGroup, Facility, SafetyElement } from "@/lib/rack/types";
+import type {
+  BuildingFeature,
+  ChainLinkFence,
+  ConfigGroup,
+  Facility,
+  SafetyElement,
+} from "@/lib/rack/types";
 
 type BoxItem = {
   position: [number, number, number];
@@ -27,6 +39,7 @@ type BoxItem = {
 };
 
 const _dummy = new THREE.Object3D();
+const NO_FENCES: ChainLinkFence[] = [];
 
 function InstancedBoxes({
   items,
@@ -712,6 +725,268 @@ function FeatureMesh({
   );
 }
 
+type CylinderItem = {
+  position: [number, number, number];
+  radius: number;
+  height: number;
+};
+
+function InstancedCylinders({ items, color }: { items: CylinderItem[]; color: string }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    items.forEach((item, i) => {
+      _dummy.position.set(...item.position);
+      _dummy.scale.set(item.radius * 2, item.height, item.radius * 2);
+      _dummy.quaternion.identity();
+      _dummy.updateMatrix();
+      mesh.setMatrixAt(i, _dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    invalidate();
+  }, [invalidate, items]);
+  if (items.length === 0) return null;
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, items.length]}>
+      <cylinderGeometry args={[0.5, 0.5, 1, 10]} />
+      <meshStandardMaterial color={color} roughness={0.35} metalness={0.65} />
+    </instancedMesh>
+  );
+}
+
+/**
+ * Procedural chain-link diamond mesh. One 128px tile holds 8 diamonds
+ * across; panels repeat it so each diamond reads ~2 in, like real fabric.
+ * Lines are opaque on transparency and cut with alphaTest, so panels sort
+ * like solid geometry and stay cheap on phones.
+ */
+function makeChainLinkTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.strokeStyle = "#dbe7f0";
+    ctx.lineWidth = 5;
+    const step = size / 4;
+    for (let i = -size; i <= size * 2; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + size, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(i + size, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function FabricPanel({
+  lengthIn,
+  heightIn,
+  baseTexture,
+}: {
+  lengthIn: number;
+  heightIn: number;
+  baseTexture: THREE.CanvasTexture;
+}) {
+  const texture = useMemo(() => {
+    const clone = baseTexture.clone();
+    clone.needsUpdate = true;
+    // Stylized ~6 in diamonds: true 2 in mesh is subpixel at studio zoom
+    // and the fence disappears. Tile = 8 diamonds across.
+    clone.repeat.set(Math.max(0.25, lengthIn / 48), Math.max(0.25, heightIn / 48));
+    return clone;
+  }, [baseTexture, lengthIn, heightIn]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return (
+    <group position={[0, heightIn / 2 + 1, 0]}>
+      {/* Faint backing tint so the fabric reads at a distance; the diamond
+          mesh above it carries the chain-link look up close. */}
+      <mesh>
+        <planeGeometry args={[lengthIn, heightIn]} />
+        <meshBasicMaterial
+          color="#8fb0c4"
+          transparent
+          opacity={0.08}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      <mesh>
+        <planeGeometry args={[lengthIn, heightIn]} />
+        <meshStandardMaterial
+          map={texture}
+        color="#5f7c92"
+        transparent
+        alphaTest={0.04}
+        side={THREE.DoubleSide}
+          roughness={0.4}
+          metalness={0.55}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function GateLeaf({
+  hinge,
+  rotationY,
+  leafIn,
+  heightIn,
+  baseTexture,
+}: {
+  hinge: [number, number, number];
+  rotationY: number;
+  leafIn: number;
+  heightIn: number;
+  baseTexture: THREE.CanvasTexture;
+}) {
+  const frame = "#8fa3b5";
+  const diagLen = Math.hypot(leafIn - 3, heightIn - 8);
+  const diagAngle = Math.atan2(heightIn - 8, leafIn - 3);
+  return (
+    <group position={hinge} rotation={[0, rotationY, 0]}>
+      <mesh position={[leafIn / 2, heightIn - 1, 0]}>
+        <boxGeometry args={[leafIn, 1.7, 1.7]} />
+        <meshStandardMaterial color={frame} roughness={0.35} metalness={0.65} />
+      </mesh>
+      <mesh position={[leafIn / 2, 3, 0]}>
+        <boxGeometry args={[leafIn, 1.7, 1.7]} />
+        <meshStandardMaterial color={frame} roughness={0.35} metalness={0.65} />
+      </mesh>
+      {[1, leafIn - 1].map((x) => (
+        <mesh key={x} position={[x, heightIn / 2 + 1, 0]}>
+          <boxGeometry args={[1.7, heightIn, 1.7]} />
+          <meshStandardMaterial color={frame} roughness={0.35} metalness={0.65} />
+        </mesh>
+      ))}
+      <mesh position={[leafIn / 2, heightIn / 2 + 1, 0]} rotation={[0, 0, diagAngle]}>
+        <boxGeometry args={[diagLen, 1.1, 1.1]} />
+        <meshStandardMaterial color={frame} roughness={0.35} metalness={0.65} />
+      </mesh>
+      <group position={[leafIn / 2, 0, 0]}>
+        <FabricPanel lengthIn={leafIn - 2} heightIn={heightIn - 5} baseTexture={baseTexture} />
+      </group>
+    </group>
+  );
+}
+
+/**
+ * Chain-link fences + gates from the floor plan: instanced posts at the
+ * computed layout positions (line <=10 ft OC, terminal/gate heavier),
+ * diamond-mesh fabric panels and top rail per solid span, gate leaves
+ * swung open ~60 degrees like the plan/PDF drawing.
+ */
+function ChainLinkFences({ origin }: { origin: { xFt: number; yFt: number } }) {
+  const fences = useRackStore((s) => s.facility.chainLinkFences) ?? NO_FENCES;
+  const baseTexture = useMemo(
+    () => (typeof document === "undefined" ? null : makeChainLinkTexture()),
+    [],
+  );
+  useEffect(() => () => baseTexture?.dispose(), [baseTexture]);
+
+  const built = useMemo(() => {
+    const posts: CylinderItem[] = [];
+    const rails: BoxItem[] = [];
+    const panels: Array<{
+      key: string;
+      position: [number, number, number];
+      rotation: number;
+      lengthIn: number;
+      heightIn: number;
+    }> = [];
+    const leaves: Array<{
+      key: string;
+      hinge: [number, number, number];
+      rotationY: number;
+      leafIn: number;
+      heightIn: number;
+    }> = [];
+    const toIn = (p: { xFt: number; yFt: number }): [number, number] => [
+      (p.xFt - origin.xFt) * 12,
+      (p.yFt - origin.yFt) * 12,
+    ];
+    for (const fence of fences) {
+      const heightIn = normalizeFenceHeight(fence.heightFt) * 12;
+      const layout = fenceLayout(fence.points, fence.gates ?? []);
+      for (const post of layout.posts) {
+        const [x, z] = toIn(post.point);
+        posts.push({
+          position: [x, (heightIn + 3) / 2, z],
+          radius: post.kind === "line" ? 1.05 : post.kind === "gate" ? 1.75 : 1.55,
+          height: heightIn + 3,
+        });
+      }
+      for (const [index, span] of fenceFabricSpans(fence).entries()) {
+        const [x1, z1] = toIn(span.a);
+        const [x2, z2] = toIn(span.b);
+        panels.push({
+          key: `${fence.id}-span-${index}`,
+          position: [(x1 + x2) / 2, 0, (z1 + z2) / 2],
+          rotation: -span.angleRad,
+          lengthIn: span.lengthFt * 12,
+          heightIn: heightIn - 2,
+        });
+        rails.push(braceItem([x1, heightIn - 0.8, z1], [x2, heightIn - 0.8, z2], 1.5));
+      }
+      for (const gate of resolvedGates(fence)) {
+        const swing = (60 * Math.PI) / 180;
+        const leafDefs =
+          gate.widthFt >= 10
+            ? [
+                { hinge: gate.a, leafFt: gate.openingFt / 2, dir: 1 },
+                { hinge: gate.b, leafFt: gate.openingFt / 2, dir: -1 },
+              ]
+            : [{ hinge: gate.a, leafFt: gate.openingFt, dir: 1 }];
+        for (const [index, leaf] of leafDefs.entries()) {
+          const closedAngle = leaf.dir > 0 ? gate.angleRad : gate.angleRad + Math.PI;
+          const openAngle = closedAngle - leaf.dir * swing;
+          const [hx, hz] = toIn(leaf.hinge);
+          leaves.push({
+            key: `${fence.id}-${gate.gate.id}-${index}`,
+            hinge: [hx, 0, hz],
+            rotationY: -openAngle,
+            leafIn: leaf.leafFt * 12,
+            heightIn: heightIn - 4,
+          });
+        }
+      }
+    }
+    return { posts, rails, panels, leaves };
+  }, [fences, origin.xFt, origin.yFt]);
+
+  if (fences.length === 0 || !baseTexture) return null;
+  return (
+    <group>
+      <InstancedCylinders items={built.posts} color="#93a5b5" />
+      <InstancedBoxes items={built.rails} color="#a9bccb" roughness={0.35} metalness={0.65} />
+      {built.panels.map((panel) => (
+        <group key={panel.key} position={panel.position} rotation={[0, panel.rotation, 0]}>
+          <FabricPanel
+            lengthIn={panel.lengthIn}
+            heightIn={panel.heightIn}
+            baseTexture={baseTexture}
+          />
+        </group>
+      ))}
+      {built.leaves.map(({ key, ...leaf }) => (
+        <GateLeaf key={key} {...leaf} baseTexture={baseTexture} />
+      ))}
+    </group>
+  );
+}
+
 function Scene() {
   const groups = useRackStore((s) => s.groups);
   const safety = useRackStore((s) => s.safetyElements);
@@ -751,6 +1026,7 @@ function Scene() {
         />
       ))}
       <PlanWalls origin={origin} />
+      <ChainLinkFences origin={origin} />
     </>
   );
 }

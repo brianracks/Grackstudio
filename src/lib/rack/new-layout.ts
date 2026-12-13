@@ -12,6 +12,7 @@ export function newLayoutDesign() {
     aisleWidthFt: DEFAULT_FACILITY.aisleWidthFt,
     outline: null,
     interiorWalls: [],
+    chainLinkFences: [],
   };
   const groups = ensureRowLayouts(
     fresh.groups.map((group) => ({

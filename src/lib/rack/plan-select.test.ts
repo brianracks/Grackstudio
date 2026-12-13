@@ -204,7 +204,11 @@ describe("box selection", () => {
             ? `feature:${hit.featureId}`
             : hit.type === "wall"
               ? `wall:${hit.wallId}`
-              : `outline:${hit.segment}`,
+              : hit.type === "fence"
+                ? `fence:${hit.fenceId}`
+                : hit.type === "gate"
+                  ? `gate:${hit.gateId}`
+                  : `outline:${hit.segment}`,
     );
     assert.deepEqual(keys.sort(), [
       "feature:col",
