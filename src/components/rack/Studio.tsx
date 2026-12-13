@@ -57,11 +57,25 @@ function ViewFallback({ label }: { label: string }) {
   );
 }
 
-function TabBar() {
+/**
+ * Desktop: top tab strip. Phone/tablet (<lg): bottom tab bar with stacked
+ * icon+label, 56px targets, and home-indicator safe-area padding — the
+ * primary navigation sits under the thumb instead of at the top of a tall
+ * screen, and the canvas gets the full height above it.
+ */
+function TabBar({ placement }: { placement: "top" | "bottom" }) {
   const tab = useRackStore((s) => s.activeTab);
   const setTab = useRackStore((s) => s.setTab);
+  const bottom = placement === "bottom";
   return (
-    <div className="no-print flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface px-2 custom-scroll">
+    <nav
+      aria-label="Studio views"
+      className={
+        bottom
+          ? "pb-safe no-print flex shrink-0 border-t border-border bg-surface lg:hidden"
+          : "no-print hidden shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface px-2 custom-scroll lg:flex"
+      }
+    >
       {TABS.map((t) => {
         const Icon = TAB_ICONS[t.id];
         const active = tab === t.id;
@@ -73,20 +87,24 @@ function TabBar() {
               void TAB_PRELOAD[t.id]?.();
             }}
             onClick={() => setTab(t.id)}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-semibold transition-colors duration-150",
+              "transition-colors duration-150",
+              bottom
+                ? "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 border-t-2 px-1 py-1.5 text-[11px] font-semibold"
+                : "inline-flex h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-xs font-semibold",
               active
                 ? "border-accent text-accent"
                 : "border-transparent text-muted hover:text-foreground",
             )}
           >
-            <Icon className="size-3.5" />
-            <span className="hidden sm:inline">{t.label}</span>
-            <span className="sm:hidden">{t.short}</span>
+            <Icon className={bottom ? "size-5" : "size-3.5"} />
+            <span className={bottom ? undefined : "hidden sm:inline"}>{bottom ? t.short : t.label}</span>
+            {bottom ? null : <span className="sm:hidden">{t.short}</span>}
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 }
 
@@ -160,7 +178,7 @@ export function Studio() {
           {dockSidebar ? <Sidebar /> : null}
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TabBar />
+          <TabBar placement="top" />
           {tab === "elevation" ? <ElevationView /> : null}
           {tab === "floorplan" ? (
             <Suspense fallback={<ViewFallback label="Loading floor plan…" />}>
@@ -184,6 +202,7 @@ export function Studio() {
           ) : null}
         </main>
       </div>
+      <TabBar placement="bottom" />
       <Sheet open={specsOpen} onOpenChange={setSpecsOpen} title="Configuration specs">
         <Sidebar />
       </Sheet>

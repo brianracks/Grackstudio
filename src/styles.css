@@ -119,3 +119,15 @@
     page-break-inside: avoid;
   }
 }
+
+/* Bottom tab bar (phones/tablets) clears the home indicator. */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Keep toasts above the mobile bottom tab bar. */
+@media (max-width: 1023px) {
+  [data-sonner-toaster][data-y-position="bottom"] {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}

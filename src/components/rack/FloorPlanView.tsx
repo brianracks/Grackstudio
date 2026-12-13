@@ -1001,10 +1001,10 @@ export function FloorPlanView() {
   })();
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col p-3 sm:p-4">
-      <div className="no-print mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold">Facility floor plan</h2>
+    <div className="flex min-h-0 flex-1 flex-col p-1.5 sm:p-4">
+      <div className="no-print mb-1.5 flex flex-wrap items-center justify-between gap-1.5 sm:mb-2 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <h2 className="hidden text-sm font-semibold lg:block">Facility floor plan</h2>
           {drawSession ? (
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1087,32 +1087,32 @@ export function FloorPlanView() {
               </span>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => startDraw("outline")}
-                className="inline-flex h-11 items-center rounded-md bg-accent px-3 text-sm font-semibold text-accent-foreground"
+                className="inline-flex h-11 items-center rounded-md bg-accent px-2.5 text-[13px] sm:px-3 sm:text-sm font-semibold text-accent-foreground"
               >
                 Draw floor plan
               </button>
               <button
                 type="button"
                 onClick={() => startDraw("wall")}
-                className="inline-flex h-11 items-center rounded-md border border-border bg-surface px-3 text-sm font-semibold"
+                className="inline-flex h-11 items-center rounded-md border border-border bg-surface px-2.5 text-[13px] sm:px-3 sm:text-sm font-semibold"
               >
                 Draw walls
               </button>
               <button
                 type="button"
                 onClick={() => startDraw("fence")}
-                className="inline-flex h-11 items-center rounded-md border border-teal-700/50 bg-surface px-3 text-sm font-semibold text-teal-700"
+                className="inline-flex h-11 items-center rounded-md border border-teal-700/50 bg-surface px-2.5 text-[13px] sm:px-3 sm:text-sm font-semibold text-teal-700"
               >
                 Draw fence
               </button>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1 text-xs">
-            <span className="text-muted">Size</span>
+          <div className="flex flex-nowrap items-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-0.5 text-[11px] sm:gap-2 sm:px-2 sm:py-1 sm:text-xs">
+            <span className="hidden text-muted sm:inline">Size</span>
             <LengthField
               feet={facility.widthFt}
               label="Facility width"
@@ -1128,7 +1128,7 @@ export function FloorPlanView() {
                 if (lengthFt >= 4) setFacility({ lengthFt });
               }}
             />
-            <span className="ml-1 text-muted">Aisle</span>
+            <span className="ml-0.5 text-muted sm:ml-1">Aisle</span>
             <LengthField
               feet={facility.aisleWidthFt}
               label="Aisle width"
@@ -1186,7 +1186,7 @@ export function FloorPlanView() {
               rotateSelected(selected.every((item) => item.type === "feature") ? 90 : 45)
             }
             disabled={selected.length === 0}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 font-semibold text-accent-foreground disabled:opacity-40"
+            className="hidden h-8 items-center gap-1.5 rounded-md bg-accent px-2.5 font-semibold text-accent-foreground disabled:opacity-40 lg:inline-flex"
           >
             <RotateCw className="size-3" />
             <span className="hidden sm:inline">
@@ -1201,7 +1201,7 @@ export function FloorPlanView() {
           <button
             type="button"
             onClick={resetRowPositions}
-            className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-2.5 hover:bg-surface-elevated"
+            className="hidden h-8 items-center rounded-md border border-border bg-surface px-2.5 hover:bg-surface-elevated lg:inline-flex"
           >
             Auto arrange
           </button>
@@ -1222,7 +1222,7 @@ export function FloorPlanView() {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         />
-        <div className="pointer-events-none absolute top-3 right-3 rounded-xl border border-border bg-background/90 px-3 py-2 text-xs font-semibold tabular-nums text-accent shadow-lg">
+        <div className="pointer-events-none absolute top-2 right-2 rounded-lg border border-border bg-background/90 px-2 py-1 text-[11px] font-semibold tabular-nums text-accent shadow-lg sm:top-3 sm:right-3 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs">
           {capacity.visibleTotal.toLocaleString()} positions
         </div>
         <div className="pointer-events-none absolute top-3 left-3 hidden max-w-[min(100%-6rem,28rem)] rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[10px] text-muted shadow-lg sm:block">
@@ -1231,7 +1231,7 @@ export function FloorPlanView() {
         </div>
         {drawSession ? null : (
           <div
-            className={`absolute right-3 flex flex-col gap-1.5 sm:hidden ${selectedMeta ? "bottom-36" : "bottom-3"}`}
+            className={`absolute right-2 flex flex-col items-end gap-1.5 sm:hidden ${selectedMeta ? "bottom-36" : "bottom-2"}`}
           >
             <button
               type="button"
@@ -1251,20 +1251,25 @@ export function FloorPlanView() {
         )}
         {selectedMeta ? (
           <div className="absolute bottom-3 left-3 flex max-w-[min(100%-1.5rem,40rem)] flex-wrap items-end gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 text-xs shadow-lg">
-            <span className="mb-2 font-semibold text-accent sm:mb-0">Selected {selectedMeta}</span>
-            {selected.length === 1 ? <SelectedWallLengths item={selected[0]} /> : null}
-            {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
-              <GuardRailFields index={selected[0].safetyIndex} />
-            ) : null}
+            <span className="font-semibold text-accent">Selected {selectedMeta}</span>
             {selected.length === 1 &&
-            (selected[0].type === "fence" || selected[0].type === "gate") ? (
+            (selected[0].type === "fence" ||
+              selected[0].type === "gate" ||
+              (selected[0].type === "safety" &&
+                safety[selected[0].safetyIndex]?.type !== "bollard")) ? (
               <span className="w-full text-[11px] text-muted lg:hidden">
-                Drag to move · edit height and gates in config specs (☰ menu)
+                Drag to move · edit in config specs (☰ menu)
               </span>
             ) : null}
+            {selected.length === 1 ? <SelectedWallLengths item={selected[0]} /> : null}
             {/* Configure fields are desktop-only: on mobile this panel must not
-                block the plan. Edit fence height/gates in config specs, then
-                drag them here. */}
+                block the plan. Edit guard rails / fence height in config specs,
+                then drag them here. */}
+            {selected.length === 1 && selected[0].type === "safety" && safety[selected[0].safetyIndex] && safety[selected[0].safetyIndex].type !== "bollard" ? (
+              <div className="hidden lg:block">
+                <GuardRailFields index={selected[0].safetyIndex} />
+              </div>
+            ) : null}
             {selected.length === 1 && selected[0].type === "fence" ? (
               <div className="hidden lg:block">
                 <ChainLinkFields fenceId={selected[0].fenceId} segment={selected[0].segment} />
@@ -1307,7 +1312,7 @@ export function FloorPlanView() {
             </button>
           </div>
         ) : (
-          <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-border bg-background/90 px-3 py-1.5 text-[11px] text-muted shadow-lg sm:hidden">
+          <div className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-7rem)] rounded-lg border border-border bg-background/90 px-2.5 py-1.5 text-[11px] leading-snug text-muted shadow-lg sm:hidden">
             Tap a wall, then Delete wall · two fingers pan and zoom
           </div>
         )}
@@ -1367,7 +1372,7 @@ function LengthField({
   }, [feet, focused]);
   return (
     <input
-      className="h-11 w-full min-w-28 max-w-40 rounded border border-border bg-background px-2 text-center font-mono text-sm text-accent sm:w-32"
+      className="h-8 w-[4.6rem] min-w-0 max-w-40 rounded border border-border bg-background px-1 text-center font-mono text-xs text-accent sm:h-11 sm:w-32 sm:min-w-28 sm:px-2 sm:text-sm"
       aria-label={label}
       inputMode="text"
       autoComplete="off"
