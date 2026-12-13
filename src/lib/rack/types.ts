@@ -58,6 +58,8 @@ export type FloorPlanItem =
   | { type: "safety"; safetyIndex: number }
   | { type: "feature"; featureId: string }
   | { type: "wall"; wallId: string; segment: number }
+  | { type: "fence"; fenceId: string; segment: number }
+  | { type: "gate"; fenceId: string; gateId: string }
   | { type: "outline"; segment: number };
 
 export type BuildingFeatureKind = "dock_door" | "man_door" | "column" | "elec_panel" | "fire_riser";
@@ -141,6 +143,23 @@ export interface InteriorWall {
   points: PlanPoint[];
 }
 
+/** A swing gate in a chain-link fence segment. Offset is the gate center,
+ * in feet from the segment start; width is 4/6/8/10 ft (10 = double swing). */
+export interface ChainLinkGate {
+  id: string;
+  segment: number;
+  offsetFt: number;
+  widthFt: number;
+}
+
+/** An open run of chain-link fence. Height is 4-12 ft; posts every <=10 ft. */
+export interface ChainLinkFence {
+  id: string;
+  points: PlanPoint[];
+  heightFt: number;
+  gates?: ChainLinkGate[];
+}
+
 export interface Facility {
   widthFt: number;
   lengthFt: number;
@@ -157,6 +176,7 @@ export interface Facility {
    */
   omittedOutline?: number[];
   interiorWalls?: InteriorWall[];
+  chainLinkFences?: ChainLinkFence[];
 }
 
 export interface PalletCapacity {
@@ -178,7 +198,21 @@ export interface BomLine {
   groupName: string;
   type: string;
   description: string;
-  partKey: PartKey | "sgrPost" | "sgrRail" | "dgrPost" | "dgrRail" | "bollard" | "custom";
+  partKey:
+    | PartKey
+    | "sgrPost"
+    | "sgrRail"
+    | "dgrPost"
+    | "dgrRail"
+    | "bollard"
+    | "clFabric"
+    | "clLinePost"
+    | "clTerminalPost"
+    | "clTopRail"
+    | "clGate"
+    | "clGatePost"
+    | "clGateHardware"
+    | "custom";
   partNo: string;
   qty: number;
   unitPrice: number;

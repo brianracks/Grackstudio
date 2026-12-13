@@ -5,6 +5,7 @@ import {
   featureClearanceCorners,
   featureMetrics,
 } from "./building-features.ts";
+import { fenceLayout, resolvedGates } from "./chain-link.ts";
 import { guardRailPath } from "./guard-rail.ts";
 import { encodeLayoutKeyword } from "./import/pdf-meta.ts";
 import { drawRotatedLabel } from "./pdf-label.ts";
@@ -206,6 +207,86 @@ function drawBoundary(
     for (const point of wall.points) {
       const at = toPage(point.xFt, point.yFt);
       doc.circle(at.x, at.y, 2.4, "F");
+    }
+  }
+  for (const fence of facility.chainLinkFences ?? []) {
+    const gates = resolvedGates(fence);
+    doc.setDrawColor(15, 118, 110);
+    doc.setLineWidth(1.7);
+    doc.setLineDashPattern([5, 3], 0);
+    // Fence line with gate openings cut out, segment by segment.
+    for (let index = 1; index < fence.points.length; index++) {
+      const segA = fence.points[index - 1];
+      const segB = fence.points[index];
+      const segLen = Math.hypot(segB.xFt - segA.xFt, segB.yFt - segA.yFt);
+      if (segLen <= 0) continue;
+      const openings = gates
+        .filter((gate) => gate.segment === index - 1)
+        .map((gate) => ({ startFt: gate.startFt, endFt: gate.endFt }))
+        .sort((x, y) => x.startFt - y.startFt);
+      const stretches: Array<{ startFt: number; endFt: number }> = [];
+      let cursor = 0;
+      for (const opening of openings) {
+        if (opening.startFt > cursor) stretches.push({ startFt: cursor, endFt: opening.startFt });
+        cursor = Math.max(cursor, opening.endFt);
+      }
+      if (cursor < segLen) stretches.push({ startFt: cursor, endFt: segLen });
+      for (const stretch of stretches) {
+        const at = (ft: number) =>
+          toPage(
+            segA.xFt + ((segB.xFt - segA.xFt) * ft) / segLen,
+            segA.yFt + ((segB.yFt - segA.yFt) * ft) / segLen,
+          );
+        const a = at(stretch.startFt);
+        const b = at(stretch.endFt);
+        doc.line(a.x, a.y, b.x, b.y);
+      }
+    }
+    doc.setLineDashPattern([], 0);
+    // Gate leaves swung open with labels.
+    for (const gate of gates) {
+      const swing = (60 * Math.PI) / 180;
+      const leaves =
+        gate.widthFt >= 10
+          ? [
+              { hinge: gate.a, leafFt: gate.openingFt / 2, dir: 1 },
+              { hinge: gate.b, leafFt: gate.openingFt / 2, dir: -1 },
+            ]
+          : [{ hinge: gate.a, leafFt: gate.openingFt, dir: 1 }];
+      doc.setDrawColor(15, 118, 110);
+      doc.setLineWidth(1.7);
+      for (const leaf of leaves) {
+        const hinge = toPage(leaf.hinge.xFt, leaf.hinge.yFt);
+        const closedAngle = leaf.dir > 0 ? gate.angleRad : gate.angleRad + Math.PI;
+        const openAngle = closedAngle - leaf.dir * swing;
+        const tipFt = {
+          xFt: leaf.hinge.xFt + Math.cos(openAngle) * leaf.leafFt,
+          yFt: leaf.hinge.yFt + Math.sin(openAngle) * leaf.leafFt,
+        };
+        const tip = toPage(tipFt.xFt, tipFt.yFt);
+        doc.line(hinge.x, hinge.y, tip.x, tip.y);
+      }
+      const center = toPage(gate.center.xFt, gate.center.yFt);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(19, 78, 74);
+      doc.text(`GATE ${gate.widthFt}'`, center.x, center.y - 5, { align: "center" });
+      doc.setTextColor(0, 0, 0);
+    }
+    for (const post of fenceLayout(fence.points, fence.gates ?? []).posts) {
+      const at = toPage(post.point.xFt, post.point.yFt);
+      if (post.kind === "line") doc.setFillColor(20, 184, 166);
+      else doc.setFillColor(19, 78, 74);
+      doc.circle(at.x, at.y, post.kind === "line" ? 2 : 3, "F");
+    }
+    const mid = fence.points[Math.floor(fence.points.length / 2)] ?? fence.points[0];
+    if (mid) {
+      const at = toPage(mid.xFt, mid.yFt);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(19, 78, 74);
+      doc.text(`CL ${fence.heightFt}'`, at.x, at.y - 5, { align: "center" });
+      doc.setTextColor(0, 0, 0);
     }
   }
   doc.setLineCap("butt");
@@ -521,6 +602,16 @@ function drawSummaryPage(doc: jsPDF, input: FloorPlanPdfInput): number {
       y += 13;
     }
     const interiors = input.facility.interiorWalls ?? [];
+    for (const fence of input.facility.chainLinkFences ?? []) {
+      if (y > PAGE_H - MARGIN) break;
+      const layout = fenceLayout(fence.points, fence.gates ?? []);
+      doc.text(
+        `Chain-link fence ${fence.heightFt}' H  ${planSegmentLengths(fence.points, false).map(formatPlanLength).join("  ·  ")}  ·  ${layout.terminalPosts} terminal + ${layout.linePosts} line posts${layout.gateCount > 0 ? `  ·  ${layout.gateCount} gate${layout.gateCount > 1 ? "s" : ""} + ${layout.gatePosts} gate posts` : ""}`,
+        MARGIN,
+        y,
+      );
+      y += 13;
+    }
     if (interiors.length === 0) {
       if (y <= PAGE_H - MARGIN) doc.text("No interior walls.", MARGIN, y);
     } else {

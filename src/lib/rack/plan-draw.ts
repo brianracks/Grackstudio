@@ -1,3 +1,4 @@
+import { sanitizeChainLinkFences } from "./chain-link.ts";
 import type { Facility, FloorPlanItem, InteriorWall, PlanPoint } from "./types";
 
 /** The floor-plan grid is drawn every 10 ft. New wall points land on whole inches. */
@@ -251,6 +252,7 @@ export function sanitizeFacility(facility: Facility): Facility {
     ...facility,
     outline,
     interiorWalls: sanitizeInteriorWalls(facility.interiorWalls),
+    chainLinkFences: sanitizeChainLinkFences(facility.chainLinkFences),
   };
   return {
     ...next,
@@ -410,17 +412,28 @@ export function deleteWallSegments(
   newId: () => string = createWallId,
 ): Facility {
   const byWall = new Map<string, Set<number>>();
+  const byFence = new Map<string, Set<number>>();
+  const removeGates = new Map<string, Set<string>>();
   const outline = new Set<number>();
   for (const item of selected) {
     if (item.type === "wall" && Number.isInteger(item.segment) && item.segment >= 0) {
       const set = byWall.get(item.wallId) ?? new Set<number>();
       set.add(item.segment);
       byWall.set(item.wallId, set);
+    } else if (item.type === "fence" && Number.isInteger(item.segment) && item.segment >= 0) {
+      const set = byFence.get(item.fenceId) ?? new Set<number>();
+      set.add(item.segment);
+      byFence.set(item.fenceId, set);
+    } else if (item.type === "gate") {
+      const set = removeGates.get(item.fenceId) ?? new Set<string>();
+      set.add(item.gateId);
+      removeGates.set(item.fenceId, set);
     } else if (item.type === "outline" && Number.isInteger(item.segment) && item.segment >= 0) {
       outline.add(item.segment);
     }
   }
-  if (byWall.size === 0 && outline.size === 0) return facility;
+  if (byWall.size === 0 && byFence.size === 0 && removeGates.size === 0 && outline.size === 0)
+    return facility;
 
   let interiorChanged = false;
   let nextWalls = facility.interiorWalls ?? [];
@@ -449,6 +462,63 @@ export function deleteWallSegments(
     nextWalls = rebuilt;
   }
 
+  let fencesChanged = false;
+  let nextFences = facility.chainLinkFences ?? [];
+  if (byFence.size > 0 || removeGates.size > 0) {
+    const rebuilt: typeof nextFences = [];
+    for (const fence of nextFences) {
+      const dropGates = removeGates.get(fence.id);
+      const keptGates = (fence.gates ?? []).filter((gate) => !dropGates?.has(gate.id));
+      const remove = byFence.get(fence.id);
+      if (!remove || remove.size === 0) {
+        if (dropGates && dropGates.size > 0) {
+          fencesChanged = true;
+          rebuilt.push({ ...fence, gates: keptGates });
+        } else {
+          rebuilt.push(fence);
+        }
+        continue;
+      }
+      // Chains of surviving segments, remembering each original segment index
+      // so gates stay with their sub-run (re-indexed) or drop with a cut.
+      const chains: Array<{ points: PlanPoint[]; segments: number[] }> = [];
+      let current: { points: PlanPoint[]; segments: number[] } | null = null;
+      for (let index = 0; index < fence.points.length - 1; index++) {
+        if (remove.has(index)) {
+          if (current && current.points.length >= 2) chains.push(current);
+          current = null;
+          continue;
+        }
+        if (!current) current = { points: [fence.points[index]], segments: [] };
+        current.points.push(fence.points[index + 1]);
+        current.segments.push(index);
+      }
+      if (current && current.points.length >= 2) chains.push(current);
+      if (
+        chains.length === 1 &&
+        chains[0].points.length === fence.points.length &&
+        samePoints(chains[0].points, fence.points) &&
+        keptGates.length === (fence.gates ?? []).length
+      ) {
+        rebuilt.push(fence);
+        continue;
+      }
+      fencesChanged = true;
+      chains.forEach((chain, index) => {
+        const gates = keptGates
+          .filter((gate) => chain.segments.includes(gate.segment))
+          .map((gate) => ({ ...gate, segment: chain.segments.indexOf(gate.segment) }));
+        rebuilt.push({
+          ...fence,
+          id: index === 0 ? fence.id : newId(),
+          points: chain.points,
+          gates,
+        });
+      });
+    }
+    nextFences = rebuilt;
+  }
+
   const loopCount = exteriorLoop(facility).length;
   const existing = new Set(sanitizeOmittedOutline(facility.omittedOutline, loopCount));
   let outlineChanged = false;
@@ -457,10 +527,11 @@ export function deleteWallSegments(
     existing.add(index);
     outlineChanged = true;
   }
-  if (!interiorChanged && !outlineChanged) return facility;
+  if (!interiorChanged && !outlineChanged && !fencesChanged) return facility;
   return {
     ...facility,
     ...(interiorChanged ? { interiorWalls: nextWalls } : {}),
+    ...(fencesChanged ? { chainLinkFences: nextFences } : {}),
     ...(outlineChanged ? { omittedOutline: [...existing].sort((a, b) => a - b) } : {}),
   };
 }

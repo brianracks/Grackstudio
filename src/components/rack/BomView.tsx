@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { computeBom } from "@/lib/rack/bom";
+import { fenceLayout } from "@/lib/rack/chain-link";
 import { formatPlanLength, planSegmentLengths } from "@/lib/rack/plan-draw";
 import { getRowMultiplicity, groupPalletPositions } from "@/lib/rack/geometry";
 import { useRackStore } from "@/lib/rack/store";
@@ -31,7 +32,7 @@ export function BomView() {
   const updateManualBomLine = useRackStore((s) => s.updateManualBomLine);
   const removeManualBomLine = useRackStore((s) => s.removeManualBomLine);
   const visible = groups.filter((g) => g.visibleInFloorPlan !== false);
-  const { lines, grandTotal } = computeBom(groups, safety, manualLines);
+  const { lines, grandTotal } = computeBom(groups, safety, manualLines, facility.chainLinkFences ?? []);
   const generated = lines.filter((line) => line.partKey !== "custom");
 
   return (
@@ -302,6 +303,21 @@ function WallLengths({ facility }: { facility: Facility }) {
                 {planSegmentLengths(wall.points, false).map(formatPlanLength).join(" · ")}
               </li>
             ))}
+        {(facility.chainLinkFences ?? []).map((fence, index) => {
+          const layout = fenceLayout(fence.points, fence.gates ?? []);
+          return (
+            <li key={fence.id}>
+              Chain-link fence {index + 1} · {fence.heightFt}' H ·{" "}
+              {planSegmentLengths(fence.points, false).map(formatPlanLength).join(" · ")} ·{" "}
+              {layout.terminalPosts} terminal + {layout.linePosts} line posts (max 10' on
+              center)
+              {layout.gateCount > 0
+                ? ` · ${layout.gateCount} gate${layout.gateCount > 1 ? "s" : ""} + ${layout.gatePosts} gate posts`
+                : ""}{" "}
+              · {layout.topRailPieces}× 21' top rail
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
