@@ -11,7 +11,13 @@ import { fenceLayout, resolvedGates } from "./chain-link";
 import { rowFootprint } from "./geometry";
 import { guardRailBounds, guardRailHit, guardRailPath } from "./guard-rail";
 import { isItemSelected } from "./plan-select";
-import { exteriorLoop, exteriorSegments, planCentroid, segmentLabelPose } from "./plan-draw";
+import {
+  exteriorLoop,
+  exteriorSegments,
+  formatPlanLength,
+  planCentroid,
+  segmentLabelPose,
+} from "./plan-draw";
 import { canvasToFeet, computeFloorPlanView, type FloorPlanView } from "./plan-view.ts";
 import { rackEndBars, rackRunPlan } from "./rack-plan";
 import type {
@@ -488,7 +494,7 @@ function drawMeasurements(
         midY,
         bestEast.minX,
         midY,
-        `${minGapEast.toFixed(1)}' aisle`,
+        `${formatPlanLength(minGapEast)} aisle`,
         "#15803d",
         true,
       );
@@ -502,7 +508,7 @@ function drawMeasurements(
         rA.maxY,
         midX,
         bestSouth.minY,
-        `${minGapSouth.toFixed(1)}' aisle`,
+        `${formatPlanLength(minGapSouth)} aisle`,
         "#15803d",
         true,
       );
@@ -527,7 +533,7 @@ function drawMeasurements(
       focus.cY,
       focus.minX,
       focus.cY,
-      `${distWest.toFixed(1)}' W`,
+      `${formatPlanLength(distWest)} W`,
       "#0284c7",
       false,
     );
@@ -538,7 +544,7 @@ function drawMeasurements(
       focus.cY,
       facility.widthFt,
       focus.cY,
-      `${distEast.toFixed(1)}' E`,
+      `${formatPlanLength(distEast)} E`,
       "#0284c7",
       false,
     );
@@ -549,7 +555,7 @@ function drawMeasurements(
       0,
       focus.cX,
       focus.minY,
-      `${distNorth.toFixed(1)}' N`,
+      `${formatPlanLength(distNorth)} N`,
       "#0284c7",
       false,
     );
@@ -560,7 +566,7 @@ function drawMeasurements(
       focus.maxY,
       focus.cX,
       facility.lengthFt,
-      `${distSouth.toFixed(1)}' S`,
+      `${formatPlanLength(distSouth)} S`,
       "#0284c7",
       false,
     );
@@ -890,8 +896,8 @@ export function drawFloorPlan(
   ctx.textAlign = "center";
   ctx.fillText(
     exterior
-      ? `Custom outline · ${facility.widthFt}' W  ×  ${facility.lengthFt}' L`
-      : `${facility.widthFt}' W  ×  ${facility.lengthFt}' L`,
+      ? `Custom outline · ${formatPlanLength(facility.widthFt)} W  ×  ${formatPlanLength(facility.lengthFt)} L`
+      : `${formatPlanLength(facility.widthFt)} W  ×  ${formatPlanLength(facility.lengthFt)} L`,
     startX + facPxW / 2,
     startY - 46,
   );
