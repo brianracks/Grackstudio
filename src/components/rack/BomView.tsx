@@ -54,7 +54,84 @@ export function BomView() {
         </div>
 
         <WallLengths facility={facility} />
-        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        {/* Phone: stacked cards, no sideways scroll. Desktop keeps the table. */}
+        <ul className="space-y-3 sm:hidden">
+          {generated.map((line) => {
+            const editable = isGroupKey(line.partKey) && line.groupId !== "SAFETY";
+            return (
+              <li
+                key={`card-${line.groupId}-${line.partKey}-${line.description}`}
+                className="rounded-xl border border-border bg-surface p-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-accent">
+                      {line.type}{" "}
+                      <span className="font-normal text-muted">({line.groupId})</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">{line.description}</p>
+                  </div>
+                  <p className="shrink-0 font-mono text-base font-semibold tabular-nums text-accent">
+                    ${line.lineTotal.toFixed(2)}
+                  </p>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-sm tabular-nums">
+                  <span className="font-semibold">{line.qty.toLocaleString()}</span>
+                  <span className="text-muted">×</span>
+                  {editable ? (
+                    <input
+                      aria-label={`Unit price for ${line.type}`}
+                      type="number"
+                      step={0.25}
+                      inputMode="decimal"
+                      value={line.unitPrice}
+                      onChange={(e) =>
+                        updateUnitPrice(
+                          line.groupId,
+                          line.partKey as PartKey,
+                          Number.parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      className="h-11 w-24 rounded-md border border-border bg-background px-2 text-right font-mono text-sm text-accent"
+                    />
+                  ) : (
+                    <span>${line.unitPrice.toFixed(2)}</span>
+                  )}
+                  {line.weightLb != null ? (
+                    <span className="text-xs text-muted">· {line.weightLb.toFixed(1)} lb steel</span>
+                  ) : null}
+                </div>
+                <div className="mt-2">
+                  {editable ? (
+                    <input
+                      aria-label={`Part number for ${line.type}`}
+                      value={line.partNo}
+                      onChange={(e) =>
+                        updatePartNumber(line.groupId, line.partKey as PartKey, e.target.value)
+                      }
+                      className="h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-sm"
+                    />
+                  ) : (
+                    <span className="font-mono text-xs text-muted">{line.partNo}</span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+          {generated.length === 0 ? (
+            <li className="rounded-xl border border-border bg-surface p-8 text-center text-sm text-muted">
+              Turn on at least one group in the floor plan to build a BOM.
+            </li>
+          ) : (
+            <li className="flex items-center justify-between rounded-xl border border-border bg-surface-elevated p-3">
+              <span className="text-sm font-semibold">Estimated total</span>
+              <span className="font-mono text-lg font-semibold tabular-nums text-accent">
+                ${grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </li>
+          )}
+        </ul>
+        <div className="hidden overflow-hidden rounded-xl border border-border bg-surface sm:block">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-surface-elevated text-muted">

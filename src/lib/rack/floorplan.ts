@@ -16,7 +16,9 @@ import {
   exteriorSegments,
   formatPlanLength,
   planCentroid,
+  placeDimensionLabel,
   segmentLabelPose,
+  type DimensionLabelBox,
 } from "./plan-draw";
 import { canvasToFeet, computeFloorPlanView, type FloorPlanView } from "./plan-view.ts";
 import { rackEndBars, rackRunPlan } from "./rack-plan";
@@ -383,68 +385,93 @@ export function itemsInMarquee(
     .map((it) => it.item);
 }
 
-function drawDimensionLine(
+interface DimensionSpec {
+  x1Ft: number;
+  y1Ft: number;
+  x2Ft: number;
+  y2Ft: number;
+  label: string;
+  color: string;
+  isAisle: boolean;
+}
+
+function drawDimensionSpecs(
   ctx: CanvasRenderingContext2D,
   view: FloorPlanView,
-  x1Ft: number,
-  y1Ft: number,
-  x2Ft: number,
-  y2Ft: number,
-  label: string,
-  color: string,
-  isAisle: boolean,
+  specs: DimensionSpec[],
 ) {
-  const x1Px = view.startX + x1Ft * view.scale;
-  const y1Px = view.startY + y1Ft * view.scale;
-  const x2Px = view.startX + x2Ft * view.scale;
-  const y2Px = view.startY + y2Ft * view.scale;
-  const lenPx = Math.hypot(x2Px - x1Px, y2Px - y1Px);
-  if (lenPx < 8) return;
+  // Wall distances (N/S/E/W) are what you steer by while dragging, so their
+  // labels claim space first; aisle labels slide along their line or drop
+  // out rather than stacking on top of each other.
+  const ordered = [...specs].sort((a, b) => Number(a.isAisle) - Number(b.isAisle));
+  const placed: DimensionLabelBox[] = [];
+  for (const spec of ordered) {
+    const x1Px = view.startX + spec.x1Ft * view.scale;
+    const y1Px = view.startY + spec.y1Ft * view.scale;
+    const x2Px = view.startX + spec.x2Ft * view.scale;
+    const y2Px = view.startY + spec.y2Ft * view.scale;
+    const lenPx = Math.hypot(x2Px - x1Px, y2Px - y1Px);
+    if (lenPx < 8) continue;
 
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = isAisle ? 2.4 : 1.8;
-  ctx.beginPath();
-  ctx.moveTo(x1Px, y1Px);
-  ctx.lineTo(x2Px, y2Px);
-  ctx.stroke();
-
-  const angle = Math.atan2(y2Px - y1Px, x2Px - x1Px);
-  const arrowSize = 6;
-  const drawArrow = (px: number, py: number, a: number) => {
+    ctx.save();
+    ctx.strokeStyle = spec.color;
+    ctx.fillStyle = spec.color;
+    ctx.lineWidth = spec.isAisle ? 2.4 : 1.8;
     ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.lineTo(
-      px - arrowSize * Math.cos(a - Math.PI / 6),
-      py - arrowSize * Math.sin(a - Math.PI / 6),
-    );
-    ctx.lineTo(
-      px - arrowSize * Math.cos(a + Math.PI / 6),
-      py - arrowSize * Math.sin(a + Math.PI / 6),
-    );
-    ctx.closePath();
-    ctx.fill();
-  };
-  drawArrow(x1Px, y1Px, angle + Math.PI);
-  drawArrow(x2Px, y2Px, angle);
+    ctx.moveTo(x1Px, y1Px);
+    ctx.lineTo(x2Px, y2Px);
+    ctx.stroke();
 
-  const midX = (x1Px + x2Px) / 2;
-  const midY = (y1Px + y2Px) / 2;
-  const isHorizontal = Math.abs(x2Px - x1Px) >= Math.abs(y2Px - y1Px);
-  const textX = isHorizontal ? midX : midX + 14;
-  const textY = isHorizontal ? midY - 11 : midY;
+    const angle = Math.atan2(y2Px - y1Px, x2Px - x1Px);
+    const arrowSize = 6;
+    const drawArrow = (px: number, py: number, a: number) => {
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(
+        px - arrowSize * Math.cos(a - Math.PI / 6),
+        py - arrowSize * Math.sin(a - Math.PI / 6),
+      );
+      ctx.lineTo(
+        px - arrowSize * Math.cos(a + Math.PI / 6),
+        py - arrowSize * Math.sin(a + Math.PI / 6),
+      );
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawArrow(x1Px, y1Px, angle + Math.PI);
+    drawArrow(x2Px, y2Px, angle);
 
-  ctx.font = "700 10px 'Source Code Pro', monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 3.5;
-  ctx.lineJoin = "round";
-  ctx.strokeText(label, textX, textY);
-  ctx.fillStyle = "#0f1720";
-  ctx.fillText(label, textX, textY);
-  ctx.restore();
+    // Label candidates: midpoint first, then slide along the line, then
+    // flip to the other side. First spot that clears placed labels wins.
+    const isHorizontal = Math.abs(x2Px - x1Px) >= Math.abs(y2Px - y1Px);
+    const normal = isHorizontal ? { x: 0, y: -1 } : { x: 1, y: 0 };
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (const side of [1, -1]) {
+      for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        candidates.push({
+          x: x1Px + (x2Px - x1Px) * t + normal.x * 12 * side,
+          y: y1Px + (y2Px - y1Px) * t + normal.y * 12 * side,
+        });
+      }
+    }
+    ctx.font = "700 10px 'Source Code Pro', monospace";
+    const boxW = ctx.measureText(spec.label).width + 10;
+    const boxH = 16;
+    const spot = placeDimensionLabel(candidates, boxW, boxH, placed);
+    if (spot) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+      ctx.strokeStyle = spec.color;
+      ctx.lineWidth = 1;
+      roundLabelRect(ctx, spot.x - boxW / 2, spot.y - boxH / 2, boxW, boxH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#0f1720";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(spec.label, spot.x, spot.y);
+    }
+    ctx.restore();
+  }
 }
 
 function drawMeasurements(
@@ -459,6 +486,7 @@ function drawMeasurements(
   const racks = bounds.filter((b) => b.kind === "rack");
   const sources = mode === "all" ? racks : racks.filter((r) => isItemSelected(r.item, selected));
 
+  const specs: DimensionSpec[] = [];
   for (const rA of sources) {
     let bestEast: FacilityItemBounds | null = null;
     let minGapEast = Infinity;
@@ -487,31 +515,11 @@ function drawMeasurements(
 
     if (bestEast) {
       const midY = (Math.max(rA.minY, bestEast.minY) + Math.min(rA.maxY, bestEast.maxY)) / 2;
-      drawDimensionLine(
-        ctx,
-        view,
-        rA.maxX,
-        midY,
-        bestEast.minX,
-        midY,
-        `${formatPlanLength(minGapEast)} aisle`,
-        "#15803d",
-        true,
-      );
+      specs.push({ x1Ft: rA.maxX, y1Ft: midY, x2Ft: bestEast.minX, y2Ft: midY, label: `${formatPlanLength(minGapEast)} aisle`, color: "#15803d", isAisle: true });
     }
     if (bestSouth) {
       const midX = (Math.max(rA.minX, bestSouth.minX) + Math.min(rA.maxX, bestSouth.maxX)) / 2;
-      drawDimensionLine(
-        ctx,
-        view,
-        midX,
-        rA.maxY,
-        midX,
-        bestSouth.minY,
-        `${formatPlanLength(minGapSouth)} aisle`,
-        "#15803d",
-        true,
-      );
+      specs.push({ x1Ft: midX, y1Ft: rA.maxY, x2Ft: midX, y2Ft: bestSouth.minY, label: `${formatPlanLength(minGapSouth)} aisle`, color: "#15803d", isAisle: true });
     }
   }
 
@@ -526,51 +534,12 @@ function drawMeasurements(
     const distEast = Math.max(0, facility.widthFt - focus.maxX);
     const distNorth = Math.max(0, focus.minY);
     const distSouth = Math.max(0, facility.lengthFt - focus.maxY);
-    drawDimensionLine(
-      ctx,
-      view,
-      0,
-      focus.cY,
-      focus.minX,
-      focus.cY,
-      `${formatPlanLength(distWest)} W`,
-      "#0284c7",
-      false,
-    );
-    drawDimensionLine(
-      ctx,
-      view,
-      focus.maxX,
-      focus.cY,
-      facility.widthFt,
-      focus.cY,
-      `${formatPlanLength(distEast)} E`,
-      "#0284c7",
-      false,
-    );
-    drawDimensionLine(
-      ctx,
-      view,
-      focus.cX,
-      0,
-      focus.cX,
-      focus.minY,
-      `${formatPlanLength(distNorth)} N`,
-      "#0284c7",
-      false,
-    );
-    drawDimensionLine(
-      ctx,
-      view,
-      focus.cX,
-      focus.maxY,
-      focus.cX,
-      facility.lengthFt,
-      `${formatPlanLength(distSouth)} S`,
-      "#0284c7",
-      false,
-    );
+    specs.push({ x1Ft: 0, y1Ft: focus.cY, x2Ft: focus.minX, y2Ft: focus.cY, label: `${formatPlanLength(distWest)} W`, color: "#0284c7", isAisle: false });
+    specs.push({ x1Ft: focus.maxX, y1Ft: focus.cY, x2Ft: facility.widthFt, y2Ft: focus.cY, label: `${formatPlanLength(distEast)} E`, color: "#0284c7", isAisle: false });
+    specs.push({ x1Ft: focus.cX, y1Ft: 0, x2Ft: focus.cX, y2Ft: focus.minY, label: `${formatPlanLength(distNorth)} N`, color: "#0284c7", isAisle: false });
+    specs.push({ x1Ft: focus.cX, y1Ft: focus.maxY, x2Ft: focus.cX, y2Ft: facility.lengthFt, label: `${formatPlanLength(distSouth)} S`, color: "#0284c7", isAisle: false });
   }
+  drawDimensionSpecs(ctx, view, specs);
 }
 
 function drawSafetyElement(
