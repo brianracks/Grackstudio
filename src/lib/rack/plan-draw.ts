@@ -585,3 +585,45 @@ export function segmentLabelPose(
     fontPx,
   };
 }
+
+export interface DimensionLabelBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Pick the first candidate center whose label box clears every already
+ * placed label (with a small gap). Returns null when all candidates
+ * collide, so the caller can draw the dimension line without its label
+ * instead of stacking unreadable text during a drag.
+ */
+export function placeDimensionLabel(
+  candidates: Array<{ x: number; y: number }>,
+  width: number,
+  height: number,
+  placed: DimensionLabelBox[],
+  gapPx = 2,
+): { x: number; y: number } | null {
+  for (const candidate of candidates) {
+    const box: DimensionLabelBox = {
+      left: candidate.x - width / 2,
+      top: candidate.y - height / 2,
+      width,
+      height,
+    };
+    const collides = placed.some(
+      (other) =>
+        box.left - gapPx < other.left + other.width &&
+        box.left + box.width + gapPx > other.left &&
+        box.top - gapPx < other.top + other.height &&
+        box.top + box.height + gapPx > other.top,
+    );
+    if (!collides) {
+      placed.push(box);
+      return candidate;
+    }
+  }
+  return null;
+}

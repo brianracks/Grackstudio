@@ -10,6 +10,7 @@ import {
   nextPlanPoint,
   parsePlanLength,
   outwardPlanNormal,
+  placeDimensionLabel,
   planDimensionOffsetPx,
   readableSegmentAngle,
   rebasePlanPoints,
@@ -320,5 +321,39 @@ describe("individual wall segments", () => {
       omittedOutline: [1, 1, 9, -1, 1.5],
     });
     assert.deepEqual(loaded.omittedOutline, [1]);
+  });
+});
+
+describe("dimension label placement", () => {
+  it("slides to a clear candidate instead of overlapping a placed label", () => {
+    const placed: Array<{ left: number; top: number; width: number; height: number }> = [];
+    const first = placeDimensionLabel([{ x: 100, y: 100 }], 60, 16, placed);
+    assert.deepEqual(first, { x: 100, y: 100 });
+    const second = placeDimensionLabel(
+      [
+        { x: 110, y: 104 },
+        { x: 220, y: 100 },
+      ],
+      60,
+      16,
+      placed,
+    );
+    assert.deepEqual(second, { x: 220, y: 100 });
+    assert.equal(placed.length, 2);
+  });
+
+  it("returns null when every candidate collides, so the label is dropped", () => {
+    const placed = [{ left: 70, top: 92, width: 60, height: 16 }];
+    const spot = placeDimensionLabel(
+      [
+        { x: 100, y: 100 },
+        { x: 120, y: 96 },
+      ],
+      60,
+      16,
+      placed,
+    );
+    assert.equal(spot, null);
+    assert.equal(placed.length, 1);
   });
 });
