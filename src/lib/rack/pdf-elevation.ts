@@ -272,7 +272,18 @@ function drawGroupElevation(
     const left = ox + layout.postXs[beam.bay] + layout.postPt / 2;
     const right = ox + layout.postXs[beam.bay + 1] - layout.postPt / 2;
     if (right - left < 0.5 || beam.heightPt < 0.6) continue;
+    doc.setDrawColor(15, 23, 32);
+    doc.setLineWidth(0.9);
     doc.rect(left, oy + beam.topY, right - left, beam.heightPt, "FD");
+    if (group.deckingType === "Wire Decking" || group.deckingType === "ProDeck (Punched Steel)") {
+      // Front waterfall edge of the wire deck, matching the on-screen
+      // elevation: one horizontal wire across the beam face, in the
+      // wire-deck color (#0284c7).
+      doc.setDrawColor(2, 132, 199);
+      doc.setLineWidth(0.7);
+      const waterfallY = oy + beam.topY + beam.heightPt * 0.45;
+      doc.line(left, waterfallY, right, waterfallY);
+    }
   }
   drawGround(doc, frontL - 4, frontR + 4, ground);
 

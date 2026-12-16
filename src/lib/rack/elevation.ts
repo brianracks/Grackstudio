@@ -1,6 +1,9 @@
 import { formatInches } from "@/lib/utils";
 import type { ConfigGroup } from "./types";
 
+/** Wire-deck grid + front waterfall edge color in the front elevation. */
+export const WIRE_DECK_COLOR = "#0284c7";
+
 export interface BeamHit {
   idx: number;
   x: number;
@@ -293,16 +296,24 @@ export function drawElevation(
       const deckW = frontW - colWidth * 2;
       ctx.fillStyle = "rgba(2, 132, 199, 0.16)";
       ctx.fillRect(deckX, deckY, deckW, deckThickness);
-      ctx.strokeStyle = "#0284c7";
+      ctx.strokeStyle = WIRE_DECK_COLOR;
       ctx.lineWidth = 1.4;
       ctx.strokeRect(deckX, deckY, deckW, deckThickness);
+      // Front waterfall edge: the deck wraps over the beam face, so the
+      // vertical wires drop in front of the beam and end in one horizontal
+      // wire running the full bay width.
+      const waterfallY = beamY + beamPxH * 0.45;
       const wireSpacing = Math.max(8, 8 * Math.min(scale, 2));
       for (let wx = deckX + 6; wx < deckX + deckW - 4; wx += wireSpacing) {
         ctx.beginPath();
         ctx.moveTo(wx, deckY);
-        ctx.lineTo(wx, beamY + beamPxH * 0.45);
+        ctx.lineTo(wx, waterfallY);
         ctx.stroke();
       }
+      ctx.beginPath();
+      ctx.moveTo(deckX, waterfallY);
+      ctx.lineTo(deckX + deckW, waterfallY);
+      ctx.stroke();
     } else if (group.deckingType === "Pallet Supports") {
       const numSupports = group.beamLength >= 144 ? 4 : 3;
       const suppSpacing = (frontW - colWidth * 2) / (numSupports + 1);
