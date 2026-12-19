@@ -4,6 +4,7 @@ export type Manufacturer =
   | "Mecalux"
   | "Hannibal"
   | "Ridg-U-Rak"
+  | "Unarco"
   | "Custom";
 
 export type DeckingType =
@@ -258,6 +259,7 @@ export const MANUFACTURERS: { value: Manufacturer; label: string }[] = [
   { value: "Mecalux", label: "Mecalux Interlake" },
   { value: "Hannibal", label: "Hannibal Industries" },
   { value: "Ridg-U-Rak", label: "Ridg-U-Rak" },
+  { value: "Unarco", label: "Unarco" },
   { value: "Custom", label: "Custom / Other" },
 ];
 

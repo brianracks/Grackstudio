@@ -66,14 +66,58 @@ export function parsePaperScale(text: string): PaperScale | null {
   return null;
 }
 
-/** A dimension written as feet-inches or inches. Bare numbers are ignored. */
+/**
+ * Normalize OCR look-alikes in dimension text: curly/backtick primes,
+ * doubled quotes for inches, comma decimals between digits.
+ */
+export function normalizeDimensionText(text: string): string {
+  return text
+    .replace(/[′`´‘’]/g, "'")
+    .replace(/[″]/g, '"')
+    .replace(/''/g, '"')
+    .replace(/(\d),(\d)/g, "$1.$2")
+    .trim();
+}
+
+function amount(raw: string | undefined): number {
+  if (!raw) return 0;
+  const fraction = /^(\d+)\s*\/\s*(\d+)$/.exec(raw.trim());
+  if (fraction) return Number(fraction[1]) / Number(fraction[2]);
+  const mixed = /^(\d+(?:\.\d+)?)\s+(\d+)\s*\/\s*(\d+)$/.exec(raw.trim());
+  if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
+  return Number(raw) || 0;
+}
+
+const NUM = String.raw`\d+(?:\.\d+)?(?:\s+\d+\s*\/\s*\d+)?|\d+\s*\/\s*\d+`;
+
+/**
+ * A dimension written as feet/inches in the formats drawings and OCR
+ * actually produce: 14.1', 14.1 ft, 20'-0", 20' 0", 20 ft 6 in, 96",
+ * 96 in, 8 ft, 10'-6 1/2". Label words around it ("14.1' End Gap") are
+ * fine. Bare numbers are ignored.
+ */
 export function parseDimensionInches(text: string): number | null {
-  const cleaned = text.trim();
-  const feet = /(\d+(?:\.\d+)?)\s*['′]\s*-?\s*(\d+(?:\.\d+)?)?\s*(?:["″]|in)?/i.exec(cleaned);
-  if (feet && cleaned.length < 24) {
-    return Number(feet[1]) * 12 + (feet[2] ? Number(feet[2]) : 0);
+  const cleaned = normalizeDimensionText(text);
+  if (cleaned.length > 40) return null;
+  const feetInches = new RegExp(
+    String.raw`(${NUM})\s*(?:'|ft\.?|feet)(?:\s*-?\s*(${NUM})\s*(?:"|in\.?|inches)?)?(?![\w])`,
+    "i",
+  ).exec(cleaned);
+  if (feetInches) {
+    const feet = amount(feetInches[1]);
+    // A decimal-feet value (14.1') already includes its inches; only add a
+    // separate inches part when feet is whole or inches were explicit.
+    const inches = feetInches[2] ? amount(feetInches[2]) : 0;
+    const total = feet * 12 + (Number.isInteger(feet) ? inches : 0);
+    return total > 0 ? total : null;
   }
-  const inches = /^(\d+(?:\.\d+)?)\s*(?:["″]|in)\.?$/i.exec(cleaned);
-  if (inches) return Number(inches[1]);
+  // OCR often drops the feet prime: 20-0" means 20'-0".
+  const dashFeet = /^(\d+)\s*-\s*(\d+(?:\.\d+)?)\s*"$/.exec(cleaned);
+  if (dashFeet) return Number(dashFeet[1]) * 12 + Number(dashFeet[2]);
+  const inches = new RegExp(String.raw`(${NUM})\s*(?:"|in\.?|inches)(?![\w])`, "i").exec(cleaned);
+  if (inches) {
+    const total = amount(inches[1]);
+    return total > 0 ? total : null;
+  }
   return null;
 }
