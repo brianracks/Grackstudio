@@ -209,8 +209,8 @@ function itemBounds(
   const items: Array<{ item: FloorPlanItem; box: Bounds }> = [];
   groups.forEach((group, groupIndex) => {
     if (group.visibleInFloorPlan === false) return;
-    const { lengthFt, depthFt } = rowFootprint(group);
     group.rowLayouts.forEach((row, rowIndex) => {
+      const { lengthFt, depthFt } = rowFootprint(group, rowIndex);
       const cX = row.xFt + lengthFt / 2;
       const cY = row.yFt + depthFt / 2;
       items.push({

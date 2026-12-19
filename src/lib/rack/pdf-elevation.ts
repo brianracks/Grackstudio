@@ -2,6 +2,7 @@ import type { jsPDF } from "jspdf";
 import { drawRotatedLabel } from "./pdf-label.ts";
 import { formatPlanLength } from "./plan-draw.ts";
 import type { ConfigGroup } from "./types.ts";
+import { resolveBay } from "./bay-config.ts";
 
 const DIM_LEFT = 46;
 const DIM_BOTTOM = 18;
@@ -32,6 +33,7 @@ export interface RackElevationLayout {
   postXs: number[];
   postPt: number;
   bayWidthPt: number;
+  bayWidthsPt: number[];
   beams: ElevationBeamMark[];
   uprightIn: number;
   depthIn: number;
@@ -39,21 +41,9 @@ export interface RackElevationLayout {
   bays: number;
 }
 
-interface LevelIn {
-  height: number;
-  faceIn: number;
-}
-
 function faceInches(faceHeight: string): number {
   const parsed = Number.parseFloat(faceHeight);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
-}
-
-function levelsOf(group: Pick<ConfigGroup, "beamLevels">): LevelIn[] {
-  return group.beamLevels
-    .filter((level) => Number.isFinite(level.height) && level.height >= 0)
-    .map((level) => ({ height: level.height, faceIn: faceInches(level.faceHeight) }))
-    .sort((a, b) => a.height - b.height);
 }
 
 /**
@@ -64,23 +54,31 @@ function levelsOf(group: Pick<ConfigGroup, "beamLevels">): LevelIn[] {
 export function layoutRackElevation(
   group: Pick<
     ConfigGroup,
-    "baysPerRow" | "beamLength" | "uprightDepth" | "uprightHeight" | "beamLevels"
-  >,
+    "baysPerRow" | "beamLength" | "uprightDepth" | "uprightHeight" | "beamLevels" | "bayOverrides"
+  > &
+    Partial<Pick<ConfigGroup, "numRows">>,
   max: { w: number; h: number },
 ): RackElevationLayout {
   const bays = Math.max(1, group.baysPerRow);
-  const bayIn = Math.max(1, group.beamLength);
+  const bayConfigs = Array.from({ length: bays }, (_, b) =>
+    resolveBay(group as ConfigGroup, 0, b),
+  );
+  const bayIn = Math.max(1, bayConfigs[0].beamLength);
+  const rowIn = bayConfigs.reduce((sum, bay) => sum + bay.beamLength, 0);
   const depthIn = Math.max(1, group.uprightDepth);
   const uprightIn = Math.max(1, group.uprightHeight);
-  const levels = levelsOf(group);
+  const levels = bayConfigs.flatMap((bay) =>
+    bay.beamLevels.map((level) => ({ height: level.height, faceIn: faceInches(level.faceHeight) })),
+  );
   const topIn = Math.max(uprightIn, ...levels.map((level) => level.height), 1);
   const dimRight = levels.length > 0 ? 104 : 14;
   const maxFrame = Math.max(48, Math.min(MAX_FRAME_H, max.h - DIM_BOTTOM));
   const innerW = Math.max(48, max.w - DIM_LEFT - dimRight - VIEW_GAP);
-  const scale = Math.min(maxFrame / topIn, innerW / (depthIn + bays * bayIn));
+  const scale = Math.min(maxFrame / topIn, innerW / (depthIn + rowIn));
   const sideW = depthIn * scale;
-  const bayWidthPt = bayIn * scale;
-  const frontW = bays * bayWidthPt;
+  const bayWidthsPt = bayConfigs.map((bay) => bay.beamLength * scale);
+  const bayWidthPt = bayWidthsPt[0];
+  const frontW = rowIn * scale;
   const frameH = topIn * scale;
   const groundY = frameH;
   const uprightTopY = groundY - uprightIn * scale;
@@ -89,18 +87,15 @@ export function layoutRackElevation(
   let postPt = Math.max(1.1, Math.min(3.2, 3 * scale));
   if (postPt > bayWidthPt * 0.35) postPt = Math.max(0.8, bayWidthPt * 0.22);
 
-  const beamDrafts = levels.flatMap((level) => {
-    const topY = groundY - level.height * scale;
-    const room = Math.max(0, groundY - topY);
-    const heightPt = room < 0.8 ? 0 : Math.min(Math.max(1.1, level.faceIn * scale), room);
-    return Array.from({ length: bays }, (_, bay) => ({
-      bay,
-      elevationIn: level.height,
-      topY,
-      heightPt,
-      column: 0,
-    }));
-  });
+  const beamDrafts = bayConfigs.flatMap((bayConfig, bay) =>
+    bayConfig.beamLevels.map((level) => {
+      const topY = groundY - level.height * scale;
+      const room = Math.max(0, groundY - topY);
+      const faceIn = faceInches(level.faceHeight);
+      const heightPt = room < 0.8 ? 0 : Math.min(Math.max(1.1, faceIn * scale), room);
+      return { bay, elevationIn: level.height, topY, heightPt, column: 0 };
+    }),
+  );
   const uniqueTops = [...new Set(beamDrafts.map((beam) => beam.topY))].sort((a, b) => a - b);
   const columns: number[][] = [];
   const columnOf = new Map<number, number>();
@@ -112,7 +107,8 @@ export function layoutRackElevation(
     columnOf.set(topY, Math.min(column, 2));
   }
   const beams = beamDrafts.map((beam) => ({ ...beam, column: columnOf.get(beam.topY) ?? 0 }));
-  const postXs = Array.from({ length: bays + 1 }, (_, index) => frontX + index * bayWidthPt);
+  const postXs = [frontX];
+  for (const w of bayWidthsPt) postXs.push(postXs[postXs.length - 1] + w);
   return {
     scale,
     height: groundY + DIM_BOTTOM,
@@ -125,6 +121,7 @@ export function layoutRackElevation(
     postXs,
     postPt,
     bayWidthPt,
+    bayWidthsPt,
     beams,
     uprightIn,
     depthIn,
@@ -297,18 +294,23 @@ function drawGroupElevation(
   const depthLabel = formatPlanLength(layout.depthIn / 12);
   doc.text(depthLabel, (sideL + sideR) / 2, ground + 12, { align: "center", baseline: "middle" });
 
-  const bayLabel = formatPlanLength(layout.bayIn / 12);
-  const bayTextW = doc.getTextWidth(bayLabel);
-  if (bayTextW <= layout.bayWidthPt - 1) {
+  const bayLabels = layout.bayWidthsPt.map((w) => formatPlanLength(w / layout.scale / 12));
+  const labelsFit = bayLabels.every(
+    (label, bay) => doc.getTextWidth(label) <= layout.bayWidthsPt[bay] - 1,
+  );
+  if (labelsFit) {
     for (let bay = 0; bay < layout.bays; bay++) {
-      const cx = ox + layout.postXs[bay] + layout.bayWidthPt / 2;
-      doc.text(bayLabel, cx, ground + 12, { align: "center", baseline: "middle" });
+      const cx = ox + layout.postXs[bay] + layout.bayWidthsPt[bay] / 2;
+      doc.text(bayLabels[bay], cx, ground + 12, { align: "center", baseline: "middle" });
     }
   } else {
-    doc.text(`${layout.bays} @ ${bayLabel}`, (frontL + frontR) / 2, ground + 12, {
-      align: "center",
-      baseline: "middle",
-    });
+    const uniform = bayLabels.every((label) => label === bayLabels[0]);
+    doc.text(
+      uniform ? `${layout.bays} @ ${bayLabels[0]}` : `${layout.bays} bays (mixed lengths)`,
+      (frontL + frontR) / 2,
+      ground + 12,
+      { align: "center", baseline: "middle" },
+    );
   }
 
   const seen = new Set<number>();

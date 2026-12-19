@@ -265,8 +265,8 @@ export function computeFacilityItemsBounds(
 
   groups.forEach((group, gIdx) => {
     if (group.visibleInFloorPlan === false) return;
-    const { lengthFt, depthFt } = rowFootprint(group);
     group.rowLayouts.forEach((row, rIdx) => {
+      const { lengthFt, depthFt } = rowFootprint(group, rIdx);
       const cX = row.xFt + lengthFt / 2;
       const cY = row.yFt + depthFt / 2;
       const box = rotatedAabb(cX, cY, lengthFt, depthFt, row.rotation || 0);
@@ -349,8 +349,8 @@ export function hitTestFloorPlan(
   for (let g = groups.length - 1; g >= 0; g--) {
     const group = groups[g];
     if (group.visibleInFloorPlan === false) continue;
-    const { lengthFt, depthFt } = rowFootprint(group);
     for (let i = group.rowLayouts.length - 1; i >= 0; i--) {
+      const { lengthFt, depthFt } = rowFootprint(group, i);
       const row = group.rowLayouts[i];
       const centerFtX = row.xFt + lengthFt / 2;
       const centerFtY = row.yFt + depthFt / 2;

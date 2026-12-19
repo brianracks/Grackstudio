@@ -1,4 +1,5 @@
 import { refreshPartNumbers } from "./part-numbers.ts";
+import { resolveBay, rowLengthIn, sanitizeBayOverrides } from "./bay-config.ts";
 import { alignUnitPrices } from "./steel.ts";
 import type { ConfigGroup, PalletCapacity, RowLayout, RowMultiplicity } from "./types.ts";
 import { DEFAULT_PART_NUMBERS, DEFAULT_UNIT_PRICES, GROUP_COLORS } from "./types.ts";
@@ -14,8 +15,11 @@ export function getRowMultiplicity(group: ConfigGroup): RowMultiplicity {
   return group.isDoubleRow ? 2 : 1;
 }
 
-export function rowFootprint(group: ConfigGroup): { lengthFt: number; depthFt: number } {
-  const lengthFt = (group.baysPerRow * group.beamLength) / 12;
+export function rowFootprint(
+  group: ConfigGroup,
+  rowIndex = 0,
+): { lengthFt: number; depthFt: number } {
+  const lengthFt = rowLengthIn(group, rowIndex) / 12;
   const frameDepthFt = group.uprightDepth / 12;
   const flueFt = (group.rowSpacerLength || 12) / 12;
   const mult = getRowMultiplicity(group);
@@ -24,10 +28,17 @@ export function rowFootprint(group: ConfigGroup): { lengthFt: number; depthFt: n
 }
 
 export function groupPalletPositions(group: ConfigGroup): number {
-  const perBay = palletsPerBay(group.beamLength);
-  const totalLevels = group.beamLevels.length + 1;
-  const totalRows = group.numRows * getRowMultiplicity(group);
-  return totalRows * group.baysPerRow * perBay * totalLevels;
+  const faces = getRowMultiplicity(group);
+  const rows = Math.max(1, Math.round(group.numRows) || 1);
+  const bays = Math.max(1, Math.round(group.baysPerRow) || 1);
+  let total = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let b = 0; b < bays; b++) {
+      const bay = resolveBay(group, r, b);
+      total += faces * palletsPerBay(bay.beamLength) * (bay.beamLevels.length + 1);
+    }
+  }
+  return total;
 }
 
 export function calculateCapacity(
@@ -97,6 +108,7 @@ export function hydrateGroup(raw: ConfigGroup, index: number): ConfigGroup {
     visibleInFloorPlan: raw.visibleInFloorPlan !== false,
     rowMultiplicity: multiplicity,
     isDoubleRow: multiplicity >= 2,
+    bayOverrides: sanitizeBayOverrides(raw),
     hasColumnProtectors: raw.hasColumnProtectors === true,
     hasEndProtectors: raw.hasEndProtectors === true,
     ...pricedGroup(raw),

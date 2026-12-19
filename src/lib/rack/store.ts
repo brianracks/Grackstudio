@@ -15,6 +15,7 @@ import {
 } from "./chain-link";
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
+import { bayKey, mutateBayLevels, patchBays, resolveBay, sanitizeBayOverrides, type BayScope } from "./bay-config";
 import { sameFloorPlanItem } from "./plan-select";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { deleteWallSegments, sanitizeFacility, sanitizeOutline } from "./plan-draw";
@@ -66,6 +67,10 @@ interface RackState {
   /** Fingerprint of the last saved or opened drawing. Not persisted. */
   cleanFingerprint: string | null;
   selectedBeamLevelIdx: number | null;
+  /** Row shown in the elevation view (index into the active group's rows). */
+  elevationRowIndex: number;
+  /** Bay selected in the elevation view. */
+  selectedBayIndex: number;
   /** Bumps when New Layout runs so the 3D camera returns to the start view. */
   viewReset: number;
   /** Photo or scan sitting under the floor plan for this session only. */
@@ -128,6 +133,18 @@ interface RackActions {
   ) => void;
   nudgeBeamLevel: (idx: number, deltaInches: number) => void;
   setSelectedBeamLevelIdx: (idx: number | null) => void;
+  setElevationRowIndex: (rowIndex: number) => void;
+  setSelectedBayIndex: (bayIndex: number) => void;
+  /** Patch one bay (or every bay in its row) in the elevation row. */
+  patchBay: (
+    rowIndex: number,
+    bayIndex: number,
+    patch: { beamLength?: number; faceHeight?: string },
+    scope?: "bay" | "row",
+  ) => void;
+  addBayBeamLevel: (rowIndex: number, bayIndex: number, scope?: BayScope) => void;
+  removeBayBeamLevel: (rowIndex: number, bayIndex: number, idx: number, scope?: BayScope) => void;
+  nudgeBayBeamLevel: (rowIndex: number, bayIndex: number, idx: number, deltaInches: number, scope?: BayScope) => void;
   setShowDimensions: (v: boolean) => void;
   setShowLabels: (v: boolean) => void;
   setShowPallets: (v: boolean) => void;
@@ -297,6 +314,8 @@ export const useRackStore = create<RackStore>()(
       planBackdrop: null,
       importEpoch: 0,
       cleanFingerprint: null,
+      elevationRowIndex: 0,
+      selectedBayIndex: 0,
       undoStack: [],
       redoStack: [],
       dragOrigin: null,
@@ -304,7 +323,13 @@ export const useRackStore = create<RackStore>()(
       setTab: (activeTab) => set({ activeTab }),
 
       setActiveGroupId: (id) =>
-        set({ activeGroupId: id, selectedItems: [], selectedBeamLevelIdx: null }),
+        set({
+          activeGroupId: id,
+          selectedItems: [],
+          selectedBeamLevelIdx: null,
+          elevationRowIndex: 0,
+          selectedBayIndex: 0,
+        }),
 
       addGroup: () => {
         const { groups, facility } = get();
@@ -367,6 +392,7 @@ export const useRackStore = create<RackStore>()(
           if (patch.isDoubleRow !== undefined && patch.rowMultiplicity === undefined) {
             next.rowMultiplicity = (patch.isDoubleRow ? 2 : 1) as RowMultiplicity;
           }
+          next.bayOverrides = sanitizeBayOverrides(next);
           next.partNumbers = refreshPartNumbers(next, g);
           const priced = alignUnitPrices(next, g);
           next.unitPrices = priced.unitPrices;
@@ -1009,6 +1035,93 @@ export const useRackStore = create<RackStore>()(
 
       setSelectedBeamLevelIdx: (selectedBeamLevelIdx) => set({ selectedBeamLevelIdx }),
 
+      setElevationRowIndex: (rowIndex) => {
+        const group = get().groups.find((g) => g.id === get().activeGroupId);
+        const rows = Math.max(1, group?.numRows ?? 1);
+        set({
+          elevationRowIndex: Math.max(0, Math.min(rows - 1, Math.round(rowIndex))),
+          selectedBeamLevelIdx: null,
+        });
+      },
+
+      setSelectedBayIndex: (bayIndex) => {
+        const group = get().groups.find((g) => g.id === get().activeGroupId);
+        const bays = Math.max(1, group?.baysPerRow ?? 1);
+        set({ selectedBayIndex: Math.max(0, Math.min(bays - 1, Math.round(bayIndex))) });
+      },
+
+      patchBay: (rowIndex, bayIndex, patch, scope = "bay") => {
+        const { groups, activeGroupId } = get();
+        setDesign({
+          groups: groups.map((g) =>
+            g.id !== activeGroupId ? g : { ...g, bayOverrides: patchBays(g, rowIndex, bayIndex, patch, scope) },
+          ),
+        });
+      },
+
+      addBayBeamLevel: (rowIndex, bayIndex, scope = "bay") => {
+        const { groups, activeGroupId } = get();
+        setDesign({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId) return g;
+            return {
+              ...g,
+              bayOverrides: mutateBayLevels(g, rowIndex, bayIndex, scope, (levels) => {
+                if (levels.length >= 8) return undefined;
+                const last = levels[levels.length - 1];
+                const height = Math.min(g.uprightHeight - 12, (last?.height ?? 0) + 48);
+                return [
+                  ...levels,
+                  {
+                    height,
+                    faceHeight: last?.faceHeight ?? '5"',
+                    pinType: last?.pinType ?? "4P",
+                    description: `Level ${levels.length + 1}`,
+                  },
+                ];
+              }),
+            };
+          }),
+        });
+      },
+
+      removeBayBeamLevel: (rowIndex, bayIndex, idx, scope = "bay") => {
+        const { groups, activeGroupId, selectedBeamLevelIdx } = get();
+        setDesign({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId) return g;
+            return {
+              ...g,
+              bayOverrides: mutateBayLevels(g, rowIndex, bayIndex, scope, (levels) =>
+                levels.length <= 1 || !levels[idx] ? undefined : levels.filter((_, i) => i !== idx),
+              ),
+            };
+          }),
+          selectedBeamLevelIdx: selectedBeamLevelIdx === idx ? null : selectedBeamLevelIdx,
+        });
+      },
+
+      nudgeBayBeamLevel: (rowIndex, bayIndex, idx, deltaInches, scope = "bay") => {
+        const { groups, activeGroupId } = get();
+        setDesign({
+          groups: groups.map((g) => {
+            if (g.id !== activeGroupId) return g;
+            return {
+              ...g,
+              bayOverrides: mutateBayLevels(g, rowIndex, bayIndex, scope, (levels) => {
+                const current = levels[idx]?.height;
+                if (current === undefined) return undefined;
+                const prev = idx === 0 ? 12 : levels[idx - 1].height + 6;
+                const nextLimit =
+                  idx === levels.length - 1 ? g.uprightHeight : levels[idx + 1].height - 6;
+                const height = evenBeamHeight(current, current + deltaInches, prev, nextLimit);
+                return levels.map((lvl, i) => (i === idx ? { ...lvl, height } : lvl));
+              }),
+            };
+          }),
+        });
+      },
+
       setShowDimensions: (showDimensions) => setDesign({ showDimensions }),
       setShowLabels: (showLabels) => setDesign({ showLabels }),
       setShowPallets: (showPallets) => setDesign({ showPallets }),
@@ -1363,6 +1476,8 @@ export const useRackStore = create<RackStore>()(
           currentProjectName: typeof p.currentProjectName === "string" ? p.currentProjectName : null,
           currentDesignId: typeof p.currentDesignId === "string" ? p.currentDesignId : null,
           cleanFingerprint: null,
+      elevationRowIndex: 0,
+      selectedBayIndex: 0,
           undoStack: [],
           redoStack: [],
           dragOrigin: null,

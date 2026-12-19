@@ -2,8 +2,11 @@ import { getRowMultiplicity, palletsPerBay } from "./geometry.ts";
 import { fenceBomTotals, gateBomTotals } from "./chain-link.ts";
 import { guardRailSpec } from "./guard-rail.ts";
 import { manualLineToBom } from "./manual-bom.ts";
-import { bomPartNumber } from "./part-numbers.ts";
+import { beamSpecPartNumber, bomPartNumber } from "./part-numbers.ts";
+import { beamSpecTotals, resolveBay } from "./bay-config.ts";
 import {
+  beamQuoteUnitPrice,
+  beamWeightLb,
   componentWeightLb,
   guardPostWeightLb,
   guardRailUnitPrice,
@@ -46,18 +49,22 @@ export function computeBom(
     const faces = getRowMultiplicity(group);
     const rowsCount = group.numRows;
     const baysCount = group.baysPerRow;
-    const levelsCount = group.beamLevels.length;
 
     const uprightsPerSingleRow = baysCount + 1;
     const totalUprights = faces * rowsCount * uprightsPerSingleRow;
-    const totalBeams = faces * rowsCount * baysCount * levelsCount * 2;
-    const decksPerBay = palletsPerBay(group.beamLength);
-    const totalWireDecks =
-      group.deckingType === "Wire Decking" || group.deckingType === "ProDeck (Punched Steel)"
-        ? faces * rowsCount * baysCount * levelsCount * decksPerBay
-        : group.deckingType === "Open"
-          ? 0
-          : faces * rowsCount * baysCount * levelsCount;
+    // Decking follows each bay's actual beam length and level count.
+    let totalWireDecks = 0;
+    if (group.deckingType !== "Open") {
+      const perPallet =
+        group.deckingType === "Wire Decking" || group.deckingType === "ProDeck (Punched Steel)";
+      for (let r = 0; r < rowsCount; r++) {
+        for (let b = 0; b < baysCount; b++) {
+          const bay = resolveBay(group, r, b);
+          totalWireDecks +=
+            faces * bay.beamLevels.length * (perPallet ? palletsPerBay(bay.beamLength) : 1);
+        }
+      }
+    }
     const spacersPerConn = group.uprightHeight > 192 ? 3 : 2;
     const totalRowSpacers =
       faces > 1 ? uprightsPerSingleRow * rowsCount * spacersPerConn * (faces - 1) : 0;
@@ -78,12 +85,6 @@ export function computeBom(
         }`,
         key: "upright",
         qty: totalUprights,
-      },
-      {
-        type: "Step Beam",
-        desc: `${group.beamLength}" L Step Beam (${group.beamCapacity.toLocaleString()} lbs rating)`,
-        key: "beam",
-        qty: totalBeams,
       },
       {
         type: group.deckingType,
@@ -117,6 +118,29 @@ export function computeBom(
       },
     ];
 
+    const emitBeamLines = () => {
+      // Step beams grouped by length x face height from the per-bay
+      // configuration (2 beams per level per face: front + rear).
+      for (const spec of beamSpecTotals(group, faces)) {
+        const faceIn = Number.parseFloat(spec.faceHeight) || 5;
+        const unitPrice = beamQuoteUnitPrice(group, spec.beamLength, faceIn);
+        const lineTotal = spec.qty * unitPrice;
+        grandTotal += lineTotal;
+        lines.push({
+          groupId: group.id,
+          groupName: group.name,
+          type: "Step Beam",
+          description: `${spec.beamLength}" L x ${spec.faceHeight} face Step Beam (${group.beamCapacity.toLocaleString()} lbs rating)`,
+          partKey: "beam",
+          partNo: beamSpecPartNumber(group, spec.beamLength, faceIn),
+          qty: spec.qty,
+          unitPrice,
+          weightLb: beamWeightLb(spec.beamLength, faceIn),
+          lineTotal,
+        });
+      }
+    };
+
     for (const p of parts) {
       if (p.qty <= 0) continue;
       const partKey = p.key as PartKey;
@@ -137,7 +161,9 @@ export function computeBom(
         weightLb,
         lineTotal,
       });
+      if (p.key === "upright") emitBeamLines();
     }
+
   }
 
   let sglPosts = 0;

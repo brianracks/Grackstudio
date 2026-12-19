@@ -15,6 +15,7 @@ import {
   type WallSegment,
 } from "@/lib/rack/building-features";
 import { getRowMultiplicity, palletsPerBay, rowFootprint } from "@/lib/rack/geometry";
+import { resolveBay } from "@/lib/rack/bay-config";
 import {
   fenceFabricSpans,
   fenceLayout,
@@ -151,14 +152,26 @@ function braceItem(
   };
 }
 
-function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: boolean }) {
-  const bayWidth = group.beamLength;
+function RackRow({
+  group,
+  rowIndex,
+  showPallets,
+}: {
+  group: ConfigGroup;
+  rowIndex: number;
+  showPallets: boolean;
+}) {
+  const bayConfigs = Array.from({ length: Math.max(1, group.baysPerRow) }, (_, b) =>
+    resolveBay(group, rowIndex, b),
+  );
   const uprightH = group.uprightHeight;
   const depth = group.uprightDepth;
   const colW = 3.4;
   const flueGap = group.rowSpacerLength || 12;
-  const bays = group.baysPerRow;
-  const totalLen = bays * bayWidth;
+  const bays = bayConfigs.length;
+  const totalLen = bayConfigs.reduce((sum, bay) => sum + bay.beamLength, 0);
+  const postXs = [0];
+  for (const bay of bayConfigs) postXs.push(postXs[postXs.length - 1] + bay.beamLength);
   const numSub = getRowMultiplicity(group);
   const deckKind = (group.deckingType || "").toLowerCase();
   const isWireDeck = deckKind.includes("wire") || deckKind.includes("mesh");
@@ -195,7 +208,7 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       const zB = mirrored ? rearZ : pickZ;
 
       for (let b = 0; b <= bays; b++) {
-        const xPos = b * bayWidth - totalLen / 2;
+        const xPos = postXs[b] - totalLen / 2;
         const colXOffset = b === 0 ? -colW / 2 : b === bays ? colW / 2 : 0;
         const x = xPos + colXOffset;
         columns.push({
@@ -237,9 +250,10 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
       }
 
       for (let b = 0; b < bays; b++) {
-        const xStart = b * bayWidth - totalLen / 2;
+        const bayWidth = bayConfigs[b].beamLength;
+        const xStart = postXs[b] - totalLen / 2;
         const xMid = xStart + bayWidth / 2;
-        for (const lvl of group.beamLevels) {
+        for (const lvl of bayConfigs[b].beamLevels) {
           const faceH = Number.parseFloat(lvl.faceHeight) || 5;
           beams.push({
             position: [xMid, lvl.height, pickZ],
@@ -338,7 +352,7 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
           // 48 in stringer length on a 42 in frame: covers both beams plus a short overhang.
           const palletDepth = depth + 6;
           for (const load of palletLoads(
-            group.beamLevels.map((lvl) => ({
+            bayConfigs[b].beamLevels.map((lvl) => ({
               height: lvl.height,
               faceH: Number.parseFloat(lvl.faceHeight) || 4,
             })),
@@ -396,8 +410,8 @@ function RackRow({ group, showPallets }: { group: ConfigGroup; showPallets: bool
     };
   }, [
     group,
+    rowIndex,
     showPallets,
-    bayWidth,
     uprightH,
     depth,
     flueGap,
@@ -1000,7 +1014,7 @@ function Scene() {
     <>
       {visible.map((group) =>
         group.rowLayouts.map((row, rIdx) => {
-          const { lengthFt, depthFt } = rowFootprint(group);
+          const { lengthFt, depthFt } = rowFootprint(group, rIdx);
           const dx = (row.xFt + lengthFt / 2 - origin.xFt) * 12;
           const dz = (row.yFt + depthFt / 2 - origin.yFt) * 12;
           return (
@@ -1009,7 +1023,7 @@ function Scene() {
               position={[dx, 0, dz]}
               rotation={[0, (-row.rotation * Math.PI) / 180, 0]}
             >
-              <RackRow group={group} showPallets={showPallets} />
+              <RackRow group={group} rowIndex={rIdx} showPallets={showPallets} />
             </group>
           );
         }),
