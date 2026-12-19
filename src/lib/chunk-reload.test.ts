@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CHUNK_RELOAD_KEY, claimChunkReload } from "./chunk-reload.ts";
+import { CHUNK_RELOAD_KEY, claimChunkReload, isChunkLoadError } from "./chunk-reload.ts";
 
 function memoryStorage() {
   const map = new Map<string, string>();
@@ -30,6 +30,25 @@ describe("stale chunk reload guard", () => {
     assert.equal(claimChunkReload(storage, 1_000_000), true);
     assert.equal(claimChunkReload(storage, 1_020_000), true);
     assert.equal(storage.getItem(CHUNK_RELOAD_KEY), "1020000");
+  });
+
+  it("recognizes stale-chunk import errors only", () => {
+    assert.equal(
+      isChunkLoadError(
+        new TypeError(
+          "Failed to fetch dynamically imported module: https://grackstudio.vercel.app/assets/BomView-Ds-mRD9s.js",
+        ),
+      ),
+      true,
+    );
+    assert.equal(
+      isChunkLoadError(new Error("error loading dynamically imported module")),
+      true,
+    );
+    assert.equal(isChunkLoadError(new Error("Loading chunk 42 failed")), false);
+    assert.equal(isChunkLoadError(new Error("ChunkLoadError: Loading chunk 1 failed")), true);
+    assert.equal(isChunkLoadError(new Error("network timeout")), false);
+    assert.equal(isChunkLoadError(null), false);
   });
 
   it("fails open when storage throws or is missing", () => {

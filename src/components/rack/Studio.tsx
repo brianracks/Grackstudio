@@ -5,7 +5,7 @@ import {
   Map,
   Sparkles,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { Header } from "@/components/rack/Header";
 import { ElevationView } from "@/components/rack/ElevationView";
@@ -14,6 +14,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { TABS, type TabId } from "@/lib/rack/types";
 import { useRackStore } from "@/lib/rack/store";
 import { cn } from "@/lib/utils";
+import { lazyChunk } from "@/lib/lazy-chunk";
 import type { ConfigGroup, Facility } from "@/lib/rack/types";
 
 function loadFloorPlan() {
@@ -29,10 +30,10 @@ function loadDigitizer() {
   return import("@/components/rack/DigitizerView");
 }
 
-const FloorPlanView = lazy(() => loadFloorPlan().then((m) => ({ default: m.FloorPlanView })));
-const ThreeView = lazy(() => loadThree().then((m) => ({ default: m.ThreeView })));
-const BomView = lazy(() => loadBom().then((m) => ({ default: m.BomView })));
-const DigitizerView = lazy(() => loadDigitizer().then((m) => ({ default: m.DigitizerView })));
+const FloorPlanView = lazyChunk(loadFloorPlan, "FloorPlanView");
+const ThreeView = lazyChunk(loadThree, "ThreeView");
+const BomView = lazyChunk(loadBom, "BomView");
+const DigitizerView = lazyChunk(loadDigitizer, "DigitizerView");
 
 const TAB_PRELOAD: Partial<Record<TabId, () => Promise<unknown>>> = {
   floorplan: loadFloorPlan,
@@ -84,7 +85,8 @@ function TabBar({ placement }: { placement: "top" | "bottom" }) {
             key={t.id}
             type="button"
             onPointerDown={() => {
-              void TAB_PRELOAD[t.id]?.();
+              // Preload errors are handled by lazyChunk on click; swallow here.
+              void TAB_PRELOAD[t.id]?.()?.catch(() => {});
             }}
             onClick={() => setTab(t.id)}
             aria-current={active ? "page" : undefined}

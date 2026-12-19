@@ -4,8 +4,8 @@
  * Lazy views (BOM, 3D, floor plan, digitizer) are hashed Vite chunks. A tab
  * opened before a redeploy still holds the old index/manifest, so clicking a
  * lazy tab tries to fetch an asset the new deploy replaced → 404 and
- * "Failed to fetch dynamically imported module". Vite dispatches
- * `vite:preloadError`; we reload once to pick up the new manifest.
+ * "Failed to fetch dynamically imported module". The lazy loader treats that
+ * as a stale-chunk signal and reloads once to pick up the new manifest.
  */
 
 export const CHUNK_RELOAD_KEY = "rackcraft:last-chunk-reload";
@@ -31,4 +31,20 @@ export function claimChunkReload(
     // Storage can be blocked (private mode); reload once rather than hang.
     return true;
   }
+}
+
+/** True for the browser/Vite errors a redeploy produces when a chunk is gone. */
+export function isChunkLoadError(error: unknown): boolean {
+  const text =
+    error instanceof Error
+      ? `${error.name} ${error.message}`
+      : typeof error === "string"
+        ? error
+        : String((error as { message?: unknown } | null)?.message ?? "");
+  return (
+    /failed to fetch dynamically imported module/i.test(text) ||
+    /error loading dynamically imported module/i.test(text) ||
+    /importing a module script failed/i.test(text) ||
+    /chunkloaderror/i.test(text)
+  );
 }

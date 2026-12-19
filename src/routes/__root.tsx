@@ -1,33 +1,9 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
-import { useEffect } from "react";
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
-import { claimChunkReload } from "@/lib/chunk-reload";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "RackCraft Pro";
-
-/**
- * Lazy tabs are hashed chunks. If a redeploy replaced a chunk while this tab
- * was open, the import 404s; reload once so the tab picks up the new build.
- */
-function ChunkReloadGuard() {
-  useEffect(() => {
-    const onPreloadError = (event: Event) => {
-      event.preventDefault();
-      let storage: Storage | null = null;
-      try {
-        storage = window.sessionStorage;
-      } catch {
-        storage = null;
-      }
-      if (claimChunkReload(storage)) window.location.reload();
-    };
-    window.addEventListener("vite:preloadError", onPreloadError);
-    return () => window.removeEventListener("vite:preloadError", onPreloadError);
-  }, []);
-  return null;
-}
 
 export const Route = createRootRoute({
   head: () => ({
@@ -55,7 +31,6 @@ export const Route = createRootRoute({
         <HeadContent />
       </head>
       <body>
-        <ChunkReloadGuard />
         <PreviewHostBridge />
         <AuthProvider>
           <Outlet />
