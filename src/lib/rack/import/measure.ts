@@ -24,9 +24,60 @@ function segmentsOf(paths: SrcPath[]): Segment[] {
   return segments;
 }
 
+export interface ExtractedMeasurement {
+  inches: number;
+  feet: number;
+  /** Nearby label words, e.g. "End Gap" or "Aisle". */
+  label: string | null;
+  raw: string;
+  x: number;
+  y: number;
+}
+
+const LABEL_WORDS = /^(end|gap|aisle|clear|flue|row|bay|dock|door|column|wall|overall|width|depth|length)$/i;
+
+/**
+ * Every dimension readable in OCR words, with nearby label words attached.
+ * OCR splits "14.1' End Gap" into separate words, so labels are gathered
+ * from words on roughly the same line within reach of the number.
+ */
+export function extractMeasurements(texts: SrcText[]): ExtractedMeasurement[] {
+  const measurements: ExtractedMeasurement[] = [];
+  for (const text of texts) {
+    const inches = parseDimensionInches(text.text);
+    if (inches == null || inches < 6) continue;
+    const labelWords = texts
+      .filter(
+        (other) =>
+          other !== text &&
+          Math.abs(other.y - text.y) <= 18 &&
+          Math.abs(other.x - text.x) <= 220 &&
+          LABEL_WORDS.test(other.text.replace(/[^a-z]/gi, "")),
+      )
+      .sort((a, b) => a.x - b.x)
+      .map((other) => other.text.replace(/[^a-z ]/gi, "").trim());
+    const inlineLabel = text.text
+      .replace(/[\d.'"\-/]+/g, " ")
+      .split(/\s+/)
+      .filter((word) => LABEL_WORDS.test(word));
+    const label = [...inlineLabel, ...labelWords].join(" ").trim() || null;
+    measurements.push({
+      inches,
+      feet: inches / 12,
+      label,
+      raw: text.text,
+      x: text.x,
+      y: text.y,
+    });
+  }
+  return measurements;
+}
+
 /**
  * Feet per source unit, from dimension text sitting near a line.
  * Bare numbers and rack notes (beam, frame, level) are ignored.
+ * Ratios far from the median (misread digits, wrong line) are rejected
+ * and the scale is the median of the survivors.
  */
 export function scaleFromNearbyDimensions(paths: SrcPath[], texts: SrcText[]): number | null {
   const segments = segmentsOf(paths);
@@ -48,7 +99,9 @@ export function scaleFromNearbyDimensions(paths: SrcPath[], texts: SrcText[]): n
   ratios.sort((a, b) => a - b);
   const median = ratios[Math.floor(ratios.length / 2)];
   if (!(median > 0)) return null;
-  return median;
+  const survivors = ratios.filter((ratio) => ratio >= median / 1.6 && ratio <= median * 1.6);
+  if (survivors.length === 0) return median;
+  return survivors[Math.floor(survivors.length / 2)];
 }
 
 function pointToSegment(point: SrcPoint, a: SrcPoint, b: SrcPoint): number {
