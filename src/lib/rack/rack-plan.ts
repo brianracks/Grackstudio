@@ -1,4 +1,5 @@
 import { getRowMultiplicity, rowFootprint } from "./geometry.ts";
+import { rowBayLengths } from "./bay-config.ts";
 import { alongAxisAngle } from "./plan-draw.ts";
 import type { ConfigGroup, PlanPoint, RowLayout } from "./types.ts";
 
@@ -66,9 +67,12 @@ function quad(
 /** One connected run: every bay footprint, label, and flue tie for this row. */
 export function rackRunPlan(group: ConfigGroup, row: RowLayout): RackRunPlan {
   const mult = getRowMultiplicity(group);
-  const { lengthFt, depthFt } = rowFootprint(group);
-  const bays = Math.max(1, group.baysPerRow);
-  const bayWidthFt = lengthFt / bays;
+  const rowIndex = Math.max(0, group.rowLayouts.indexOf(row));
+  const { lengthFt, depthFt } = rowFootprint(group, rowIndex);
+  const bayWidthsFt = rowBayLengths(group, rowIndex).map((len) => len / 12);
+  const bays = bayWidthsFt.length;
+  const bayStartsFt = [0];
+  for (const w of bayWidthsFt) bayStartsFt.push(bayStartsFt[bayStartsFt.length - 1] + w);
   const frameDepthFt = Math.max(group.uprightDepth, 0) / 12;
   const flueFt = (group.rowSpacerLength || 12) / 12;
   const labelAngleRad = alongAxisAngle(row.rotation || 0);
@@ -77,7 +81,8 @@ export function rackRunPlan(group: ConfigGroup, row: RowLayout): RackRunPlan {
     const prefix = mult > 1 ? `${row.id}${SIDE[s] ?? ""}` : row.id;
     const y0 = s * (frameDepthFt + flueFt);
     for (let b = 0; b < bays; b++) {
-      const x0 = b * bayWidthFt;
+      const x0 = bayStartsFt[b];
+      const bayWidthFt = bayWidthsFt[b];
       bayPlans.push({
         corners: quad(row, lengthFt, depthFt, x0, y0, bayWidthFt, frameDepthFt),
         center: rowLocalToWorld(row, lengthFt, depthFt, x0 + bayWidthFt / 2, y0 + frameDepthFt / 2),
@@ -92,7 +97,7 @@ export function rackRunPlan(group: ConfigGroup, row: RowLayout): RackRunPlan {
   for (let s = 0; s < mult - 1; s++) {
     const gapTop = s * (frameDepthFt + flueFt) + frameDepthFt;
     for (let b = 0; b <= bays; b++) {
-      const x = b * bayWidthFt;
+      const x = bayStartsFt[b];
       flueTies.push([
         rowLocalToWorld(row, lengthFt, depthFt, x, gapTop),
         rowLocalToWorld(row, lengthFt, depthFt, x, gapTop + flueFt),
@@ -112,7 +117,7 @@ export function rackEndBars(
   pxPerFt: number,
 ): Array<[PlanPoint, PlanPoint, PlanPoint, PlanPoint]> {
   if (!group.hasEndProtectors || !(pxPerFt > 0)) return [];
-  const { lengthFt, depthFt } = rowFootprint(group);
+  const { lengthFt, depthFt } = rowFootprint(group, Math.max(0, group.rowLayouts.indexOf(row)));
   const px = (n: number) => n / pxPerFt;
   const bars: Array<[number, number, number, number]> = [
     [px(-6), px(-2), px(4), depthFt + px(4)],

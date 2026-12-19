@@ -308,8 +308,12 @@ export function Sidebar() {
             </Button>
           </div>
           <div className="space-y-2">
+            <p className="text-[11px] text-muted">
+              Defaults for every bay. Edit a single bay's length, face, and elevations in the
+              Elevation view.
+            </p>
             <div>
-              <FieldLabel>Beam length</FieldLabel>
+              <FieldLabel>Beam length (default)</FieldLabel>
               <ChoiceStepper
                 label="beam length"
                 value={group.beamLength}

@@ -28,6 +28,16 @@ export interface BeamLevel {
   description: string;
 }
 
+/**
+ * Per-bay override inside one row, keyed `"rowIndex:bayIndex"` on the group.
+ * Missing fields fall back to the group defaults (beamLength / beamLevels),
+ * so designs saved before per-bay editing load unchanged.
+ */
+export interface BayOverride {
+  beamLength?: number;
+  beamLevels?: BeamLevel[];
+}
+
 export interface RowLayout {
   id: string;
   xFt: number;
@@ -126,6 +136,8 @@ export interface ConfigGroup {
   hasEndProtectors: boolean;
   rowLayouts: RowLayout[];
   beamLevels: BeamLevel[];
+  /** Per-row, per-bay beam overrides. Missing on older designs. */
+  bayOverrides?: Record<string, BayOverride>;
   partNumbers: PartCatalog;
   unitPrices: PriceCatalog;
   /** Set when a price is edited or aligned. Missing on designs saved before steel pricing. */

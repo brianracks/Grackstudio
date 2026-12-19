@@ -1,4 +1,5 @@
 import { exteriorSegments } from "./plan-draw.ts";
+import { rowLengthIn } from "./bay-config.ts";
 import type {
   BuildingFeature,
   BuildingFeatureKind,
@@ -320,7 +321,9 @@ export function rackRuns(
       | "rowSpacerLength"
       | "rowMultiplicity"
       | "isDoubleRow"
-    > & {
+      | "bayOverrides"
+    > &
+      Partial<Pick<ConfigGroup, "numRows">> & {
       rowLayouts: Array<{ xFt: number; yFt: number; rotation: number }>;
     }
   >,
@@ -333,18 +336,17 @@ export function rackRuns(
       : group.isDoubleRow
         ? 2
         : 1;
-    const lengthFt = (group.baysPerRow * group.beamLength) / 12;
     const depthFt =
       mult * (group.uprightDepth / 12) + (mult - 1) * ((group.rowSpacerLength || 12) / 12);
-    for (const row of group.rowLayouts) {
+    group.rowLayouts.forEach((row, rowIndex) => {
       runs.push({
         xFt: row.xFt,
         yFt: row.yFt,
-        lengthFt,
+        lengthFt: rowLengthIn(group as ConfigGroup, rowIndex) / 12,
         depthFt,
         rotation: row.rotation || 0,
       });
-    }
+    });
   }
   return runs;
 }

@@ -1,11 +1,13 @@
 import { formatInches } from "@/lib/utils";
 import type { ConfigGroup } from "./types";
+import { resolveBay } from "./bay-config.ts";
 
 /** Wire-deck grid + front waterfall edge color in the front elevation. */
 export const WIRE_DECK_COLOR = "#0284c7";
 
 export interface BeamHit {
   idx: number;
+  bay?: number;
   x: number;
   y: number;
   w: number;
@@ -414,4 +416,285 @@ export function drawElevation(
   }
 
   return { hits, scale };
+}
+
+export interface BayHit {
+  bay: number;
+  x: number;
+  w: number;
+}
+
+export interface RowElevationDraw extends ElevationDraw {
+  bayHits: BayHit[];
+  visibleBays: number;
+  /** Full content width in px (canvas may extend past the viewport). */
+  contentWidth: number;
+  /** Bay span x positions in canvas px, left to right (length = bays + 1). */
+  postXs: number[];
+}
+
+export type ElevationZoomMode = "bay" | "fit";
+
+export interface RowElevationMetrics {
+  scale: number;
+  contentWidth: number;
+  /** Left edge of bay 1 in canvas px. */
+  frontX: number;
+  rowIn: number;
+  bayLengths: number[];
+}
+
+/**
+ * Scale/content width for a row elevation. "bay" mode uses the single-bay
+ * scale (one default-length bay fills the viewport width, capped by height)
+ * so connected bays run off the right edge and scroll; "fit" scales the
+ * whole row into the viewport.
+ */
+export function rowElevationMetrics(opts: {
+  viewportWidth: number;
+  height: number;
+  group: ConfigGroup;
+  rowIndex: number;
+  showDimensions: boolean;
+  mode: ElevationZoomMode;
+}): RowElevationMetrics {
+  const { viewportWidth, height, group, rowIndex, showDimensions, mode } = opts;
+  const bays = Array.from({ length: Math.max(1, group.baysPerRow) }, (_, b) =>
+    resolveBay(group, rowIndex, b),
+  );
+  const bayLengths = bays.map((b) => b.beamLength);
+  const rowIn = bayLengths.reduce((sum, len) => sum + len, 0);
+  const upright = Math.max(1, group.uprightHeight);
+  const depth = Math.max(1, group.uprightDepth);
+  const wide = viewportWidth >= 900;
+  const header = 42;
+  const caption = 30;
+  const pad = viewportWidth < 720 ? 6 : 18;
+  const dim = showDimensions ? 26 : 4;
+  const gap = wide && mode === "fit" ? 44 : 0;
+  const sideIn = wide && mode === "fit" ? depth : 0;
+  const scaleH = Math.max(1, height - header - caption - 8) / upright;
+  const refIn = mode === "fit" ? sideIn + rowIn : Math.max(1, group.beamLength);
+  const scaleW = Math.max(1, viewportWidth - pad * 2 - dim - gap) / Math.max(1, refIn);
+  const scale = Math.max(0.05, Math.min(scaleW, scaleH));
+  const frontX = pad + dim + sideIn * scale + gap;
+  const contentWidth = mode === "fit" ? viewportWidth : Math.max(viewportWidth, frontX + rowIn * scale + pad + 8);
+  return { scale, contentWidth, frontX, rowIn, bayLengths };
+}
+
+/**
+ * Front elevation of one full row: every bay at its own beam length with
+ * its own beam elevations, fit to the canvas width so long rows stay
+ * readable on a phone. The side frame view only appears on wide screens.
+ */
+export function drawRowElevation(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    width: number;
+    height: number;
+    group: ConfigGroup;
+    rowIndex: number;
+    showDimensions: boolean;
+    showLabels: boolean;
+    selectedBay?: number;
+    selectedBeamIdx?: number | null;
+    /** Visible viewport width; canvas `width` may be wider in bay mode. */
+    viewportWidth?: number;
+    mode?: ElevationZoomMode;
+  },
+): RowElevationDraw {
+  const { width, height, group, rowIndex, showDimensions, showLabels } = opts;
+  const viewportWidth = opts.viewportWidth ?? width;
+  const mode = opts.mode ?? "fit";
+  const selectedBay = opts.selectedBay ?? 0;
+  const selectedBeamIdx = opts.selectedBeamIdx ?? null;
+  const hits: BeamHit[] = [];
+  const bayHits: BayHit[] = [];
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#e8eef4";
+  ctx.fillRect(0, 0, width, height);
+
+  const bays = Array.from({ length: Math.max(1, group.baysPerRow) }, (_, b) =>
+    resolveBay(group, rowIndex, b),
+  );
+  const metrics = rowElevationMetrics({ viewportWidth, height, group, rowIndex, showDimensions, mode });
+  const rowIn = metrics.rowIn;
+  const upright = Math.max(1, group.uprightHeight);
+  const depth = Math.max(1, group.uprightDepth);
+  const wide = viewportWidth >= 900 && mode === "fit";
+  const header = 42;
+  const caption = 30;
+  const scale = metrics.scale;
+  const uprightPxH = upright * scale;
+  const sideW = wide ? depth * scale : 0;
+  const rowW = rowIn * scale;
+  const frontX = metrics.frontX;
+  const startX = frontX - sideW - (wide ? 44 : 0);
+  const sideX = startX;
+  const block = uprightPxH + caption;
+  const region = Math.max(block, height - header);
+  const groundY = header + (region - block) / 2 + uprightPxH;
+  const colWidth = Math.max(2.5, Math.min(12, 3.2 * scale));
+
+  ctx.fillStyle = "#0f1720";
+  ctx.font = "700 12px 'Source Sans 3', sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("SOURCE 4 INDUSTRIES  ·  RACKCRAFT", 12, 18);
+  ctx.font = "500 11px 'Source Code Pro', monospace";
+  ctx.fillStyle = "#64748b";
+  ctx.fillText(
+    viewportWidth < 720
+      ? `${group.manufacturer}  ·  Row ${rowIndex + 1} of ${group.numRows}  ·  ${bays.length} bays  ·  ${Math.round(rowIn / 12)} ft`
+      : `${group.manufacturer}  ·  ${group.basePlate}  ·  Row ${rowIndex + 1} of ${group.numRows}  ·  ${bays.length} bays  ·  ${Math.round(rowIn / 12)} ft row`,
+    12,
+    34,
+  );
+
+  drawGround(ctx, startX - 6, frontX + rowW + 8, groundY);
+
+  if (wide) {
+    drawUprights(ctx, sideX, sideW, groundY, uprightPxH, colWidth, group.uprightColor, group.hasColumnProtectors, scale);
+    ctx.strokeStyle = "#475569";
+    ctx.lineWidth = Math.max(1.5, Math.min(3, scale * 0.8));
+    const botY = groundY - 6 * scale;
+    const topY = groundY - uprightPxH + 6 * scale;
+    const panels = Math.max(2, Math.round(upright / 48));
+    let currY = botY;
+    let currX = sideX + sideW - colWidth;
+    let nextX = sideX + colWidth;
+    for (let i = 0; i < panels; i++) {
+      const nextY = i === panels - 1 ? topY : currY - (botY - topY) / panels;
+      ctx.beginPath();
+      ctx.moveTo(currX, currY);
+      ctx.lineTo(nextX, nextY);
+      ctx.stroke();
+      if (i < panels - 1) {
+        ctx.beginPath();
+        ctx.moveTo(sideX + colWidth, nextY);
+        ctx.lineTo(sideX + sideW - colWidth, nextY);
+        ctx.stroke();
+      }
+      currY = nextY;
+      [currX, nextX] = [nextX, currX];
+    }
+    ctx.fillStyle = "#0f1720";
+    ctx.font = "600 12px 'Source Sans 3', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("SIDE VIEW", sideX + sideW / 2, groundY + 16);
+    ctx.font = "500 11px 'Source Code Pro', monospace";
+    ctx.fillStyle = "#0e7490";
+    ctx.fillText(`${group.uprightDepth}" FRAME DEPTH`, sideX + sideW / 2, groundY + 30);
+  }
+
+  // Bay spans, left to right.
+  const postXs: number[] = [frontX];
+  for (const bay of bays) postXs.push(postXs[postXs.length - 1] + bay.beamLength * scale);
+
+  // Selected bay highlight behind everything.
+  if (bays[selectedBay]) {
+    ctx.fillStyle = "rgba(45, 138, 78, 0.10)";
+    ctx.fillRect(postXs[selectedBay], groundY - uprightPxH, postXs[selectedBay + 1] - postXs[selectedBay], uprightPxH);
+    ctx.strokeStyle = "#2d8a4e";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(postXs[selectedBay], groundY - uprightPxH, postXs[selectedBay + 1] - postXs[selectedBay], uprightPxH);
+    ctx.setLineDash([]);
+  }
+
+  // Beams per bay (each bay has its own levels/elevations).
+  bays.forEach((bay, b) => {
+    const x0 = postXs[b];
+    const bayW = postXs[b + 1] - x0;
+    bayHits.push({ bay: b, x: x0, w: bayW });
+    bay.beamLevels.forEach((lvl, idx) => {
+      const beamY = groundY - lvl.height * scale;
+      const faceInches = Number.parseFloat(lvl.faceHeight) || 5;
+      const beamPxH = Math.max(4, faceInches * scale);
+      const isSel = b === selectedBay && selectedBeamIdx === idx;
+      hits.push({ idx, bay: b, x: x0, y: beamY - 10, w: bayW, h: beamPxH + 20 } as BeamHit);
+      if (isSel) {
+        ctx.fillStyle = "rgba(45, 138, 78, 0.20)";
+        ctx.fillRect(x0 - 3, beamY - 5, bayW + 6, beamPxH + 10);
+      }
+      ctx.fillStyle = group.beamColor;
+      ctx.fillRect(x0 + colWidth / 2, beamY, Math.max(2, bayW - colWidth), beamPxH);
+      if (group.deckingType === "Wire Decking" || group.deckingType === "ProDeck (Punched Steel)") {
+        ctx.fillStyle = "rgba(2, 132, 199, 0.35)";
+        ctx.fillRect(x0 + colWidth / 2, beamY - Math.max(2, 1.25 * scale), Math.max(2, bayW - colWidth), Math.max(2, 1.25 * scale));
+      } else if (group.deckingType === "Wood Decking") {
+        ctx.fillStyle = "#b45309";
+        ctx.fillRect(x0 + colWidth / 2, beamY - 3, Math.max(2, bayW - colWidth), 3);
+      }
+      if (showLabels && b === selectedBay && idx === selectedBeamIdx && bayW > 44) {
+        const text = `${lvl.faceHeight} @ ${lvl.height}"`;
+        ctx.font = "700 10px 'Source Code Pro', monospace";
+        const tw = ctx.measureText(text).width + 10;
+        const bx = x0 + (bayW - tw) / 2;
+        const by = Math.max(groundY - uprightPxH + 2, beamY - 20);
+        ctx.fillStyle = isSel ? "#dcfce7" : "#ffffff";
+        ctx.strokeStyle = isSel ? "#2d8a4e" : "#0284c7";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isSel ? "#166534" : "#0284c7";
+        ctx.textAlign = "center";
+        ctx.fillText(text, bx + tw / 2, by + 12);
+      }
+    });
+  });
+
+  // Shared upright posts.
+  for (const x of postXs) {
+    ctx.fillStyle = group.uprightColor;
+    ctx.fillRect(x - colWidth / 2, groundY - uprightPxH, colWidth, uprightPxH);
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(x - colWidth / 2 - 3, groundY - 4, colWidth + 6, 4);
+    if (group.hasColumnProtectors) {
+      const bootH = Math.max(8, 12 * scale);
+      ctx.fillStyle = "#eab308";
+      ctx.fillRect(x - colWidth / 2 - 2, groundY - bootH, colWidth + 4, bootH);
+    }
+  }
+
+  // Bay captions.
+  ctx.textAlign = "center";
+  bays.forEach((bay, b) => {
+    const cx = (postXs[b] + postXs[b + 1]) / 2;
+    const bayW = postXs[b + 1] - postXs[b];
+    ctx.fillStyle = b === selectedBay ? "#166534" : "#0f1720";
+    ctx.font = `${b === selectedBay ? "700" : "600"} 11px 'Source Sans 3', sans-serif`;
+    if (bayW >= 26) ctx.fillText(`B${b + 1}`, cx, groundY + 15);
+    ctx.font = "500 10px 'Source Code Pro', monospace";
+    ctx.fillStyle = "#0e7490";
+    if (bayW >= 40) ctx.fillText(`${bay.beamLength}"`, cx, groundY + 28);
+  });
+
+  if (showDimensions) {
+    ctx.strokeStyle = "#b45309";
+    ctx.fillStyle = "#b45309";
+    ctx.lineWidth = 1.2;
+    ctx.font = "700 11px 'Source Code Pro', monospace";
+    const dimLabel = `${group.uprightHeight}" FRAME`;
+    const dimX = startX - 12;
+    ctx.beginPath();
+    ctx.moveTo(dimX, groundY);
+    ctx.lineTo(dimX, groundY - uprightPxH);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(dimX - 4, groundY);
+    ctx.lineTo(dimX + 4, groundY);
+    ctx.moveTo(dimX - 4, groundY - uprightPxH);
+    ctx.lineTo(dimX + 4, groundY - uprightPxH);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(Math.max(14, dimX - 10), groundY - uprightPxH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center";
+    ctx.fillText(dimLabel, 0, 0);
+    ctx.restore();
+  }
+
+  return { hits, bayHits, scale, visibleBays: bays.length, contentWidth: metrics.contentWidth, postXs };
 }

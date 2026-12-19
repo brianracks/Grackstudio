@@ -236,3 +236,23 @@ export function setPriceAnchor(
     },
   };
 }
+
+/**
+ * Unit price for one step beam of a specific length x face height.
+ * Scales from the group's beam price anchor by steel weight, so the
+ * group-default spec keeps its existing price.
+ */
+export function beamQuoteUnitPrice(
+  group: ConfigGroup,
+  lengthIn: number,
+  faceInches: number,
+): number {
+  const specs = specsOf(group);
+  const anchor = group.priceAnchors?.beam;
+  const base =
+    anchor && anchor.weightLb > 0
+      ? anchor
+      : implicitAnchor(group, "beam", specs);
+  const weight = beamWeightLb(lengthIn, faceInches);
+  return base.weightLb > 0 ? roundCents((base.price * weight) / base.weightLb) : base.price;
+}

@@ -144,3 +144,14 @@ export function refreshPartNumbers(group: SizedGroup, prev?: SizedGroup): PartCa
 export function bomPartNumber(group: ConfigGroup, key: PartKey): string {
   return refreshPartNumbers(group)[key] ?? "";
 }
+
+/** Part number for one beam spec (length x face). Custom numbers stay as entered. */
+export function beamSpecPartNumber(
+  group: Pick<ConfigGroup, "partNumbers">,
+  lengthIn: number,
+  faceInches: number,
+): string {
+  const current = group.partNumbers?.beam ?? "";
+  if (!parseBeam(current)) return current;
+  return beamPartNumber(lengthIn, String(Math.round(faceInches * 10)));
+}
