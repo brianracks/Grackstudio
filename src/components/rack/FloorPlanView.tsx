@@ -26,6 +26,7 @@ import {
   isItemSelected,
   itemsInBox,
   mergeFloorPlanSelection,
+  wholeGroupSelection,
 } from "@/lib/rack/plan-select";
 import { ChainLinkFields } from "@/components/rack/ChainLinkFields";
 import { GuardRailFields } from "@/components/rack/GuardRailFields";
@@ -930,6 +931,7 @@ export function FloorPlanView() {
     selected.length > 0 && selected.every((item) => item.type === "gate");
   const selectedFenceItem =
     selected.length === 1 && selected[0].type === "fence" ? selected[0] : null;
+  const selectedRackCount = selected.filter((item) => item.type === "rack").length;
   const deleteLabel = wallOnly
     ? wallCount > 1
       ? "Delete walls"
@@ -938,10 +940,16 @@ export function FloorPlanView() {
       ? "Delete fence"
       : gateOnly
         ? "Delete gate"
-        : "Delete";
+        : selectedRackCount === selected.length && selectedRackCount > 1
+          ? `Delete ${selectedRackCount} rows`
+          : "Delete";
 
   const selectedMeta = (() => {
     if (selected.length === 0) return null;
+    const wholeGroup = wholeGroupSelection(groups, selected);
+    if (wholeGroup) {
+      return `${wholeGroup.id} · all ${selected.length} row${selected.length > 1 ? "s" : ""}`;
+    }
     if (selected.length > 1) {
       const racks = selected.filter((i) => i.type === "rack").length;
       const bars = selected.filter((i) => i.type === "safety").length;

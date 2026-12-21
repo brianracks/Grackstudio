@@ -3,7 +3,13 @@ import { describe, it } from "node:test";
 import { DEMO_GROUPS } from "./defaults.ts";
 import { canvasToFeet, computeFloorPlanView } from "./plan-view.ts";
 import { planGestureCamera } from "./plan-gesture.ts";
-import { floorPlanPointerAction, itemsInBox, mergeFloorPlanSelection } from "./plan-select.ts";
+import {
+  floorPlanPointerAction,
+  groupRackSelection,
+  itemsInBox,
+  mergeFloorPlanSelection,
+  wholeGroupSelection,
+} from "./plan-select.ts";
 import type { BuildingFeature, ConfigGroup, SafetyElement } from "./types.ts";
 
 const group: ConfigGroup = {
@@ -289,5 +295,58 @@ describe("two-finger floor plan camera", () => {
     assert.ok(Math.abs(at.xFt - anchor.xFt) < 1e-4);
     assert.ok(Math.abs(at.yFt - anchor.yFt) < 1e-4);
     assert.ok(Math.abs(both.zoom - 2) < 1e-6);
+  });
+});
+
+describe("group selection on the floor plan", () => {
+  const groupA: ConfigGroup = {
+    ...DEMO_GROUPS[0],
+    id: "G1",
+    rowLayouts: [
+      { id: "R1", xFt: 10, yFt: 10, rotation: 90 },
+      { id: "R2", xFt: 20, yFt: 10, rotation: 90 },
+      { id: "R3", xFt: 30, yFt: 10, rotation: 90 },
+    ],
+  };
+  const groupB: ConfigGroup = {
+    ...DEMO_GROUPS[0],
+    id: "G2",
+    rowLayouts: [
+      { id: "R1", xFt: 60, yFt: 10, rotation: 90 },
+      { id: "R2", xFt: 70, yFt: 10, rotation: 90 },
+    ],
+  };
+
+  it("selects every row of the picked group and nothing else", () => {
+    assert.deepEqual(groupRackSelection([groupA, groupB], "G2"), [
+      { type: "rack", groupIndex: 1, rowIndex: 0 },
+      { type: "rack", groupIndex: 1, rowIndex: 1 },
+    ]);
+    assert.equal(groupRackSelection([groupA, groupB], "G1").length, 3);
+  });
+
+  it("selects nothing for an unknown or floor-plan-hidden group", () => {
+    assert.deepEqual(groupRackSelection([groupA, groupB], "G9"), []);
+    const hidden = { ...groupB, visibleInFloorPlan: false };
+    assert.deepEqual(groupRackSelection([groupA, hidden], "G2"), []);
+  });
+
+  it("recognizes a whole-group selection for labeling", () => {
+    const groups = [groupA, groupB];
+    assert.equal(wholeGroupSelection(groups, groupRackSelection(groups, "G1"))?.id, "G1");
+    // Partial, mixed, and non-rack selections are not a whole group.
+    assert.equal(
+      wholeGroupSelection(groups, [{ type: "rack", groupIndex: 0, rowIndex: 0 }]),
+      null,
+    );
+    assert.equal(
+      wholeGroupSelection(groups, [
+        ...groupRackSelection(groups, "G2"),
+        { type: "rack", groupIndex: 0, rowIndex: 0 },
+      ]),
+      null,
+    );
+    assert.equal(wholeGroupSelection(groups, [{ type: "safety", safetyIndex: 0 }]), null);
+    assert.equal(wholeGroupSelection(groups, []), null);
   });
 });

@@ -16,7 +16,7 @@ import {
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { bayKey, mutateBayLevels, patchBays, resolveBay, sanitizeBayOverrides, type BayScope } from "./bay-config";
-import { sameFloorPlanItem } from "./plan-select";
+import { groupRackSelection, sameFloorPlanItem } from "./plan-select";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { deleteWallSegments, sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { designFingerprint, findDesign, freshDesignSnapshot, loadProjectLibrary, migrateRackPersistState } from "./projects";
@@ -339,10 +339,12 @@ export const useRackStore = create<RackStore>()(
 
       setTab: (activeTab) => set({ activeTab }),
 
+      // Picking a group selects its racks on the floor plan, so clicking
+      // through groups shows which physical rows belong to each one.
       setActiveGroupId: (id) =>
         set({
           activeGroupId: id,
-          selectedItems: [],
+          selectedItems: groupRackSelection(get().groups, id),
           selectedBeamLevelIdx: null,
           elevationRowIndex: 0,
           selectedBayIndex: 0,
@@ -429,12 +431,24 @@ export const useRackStore = create<RackStore>()(
         });
       },
 
-      toggleVisibility: (id, visible) =>
+      toggleVisibility: (id, visible) => {
+        const { groups, selectedItems } = get();
+        const groupIndex = groups.findIndex((g) => g.id === id);
         setDesign({
-          groups: get().groups.map((g) =>
+          groups: groups.map((g) =>
             g.id === id ? { ...g, visibleInFloorPlan: visible } : g,
           ),
-        }),
+          // Hidden rows leave the selection: Delete/Rotate must never act
+          // on racks that are not drawn.
+          ...(visible
+            ? {}
+            : {
+                selectedItems: selectedItems.filter(
+                  (item) => item.type !== "rack" || item.groupIndex !== groupIndex,
+                ),
+              }),
+        });
+      },
 
       setFacility: (patch) => {
         const facility = sanitizeFacility({ ...get().facility, ...patch });
