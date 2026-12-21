@@ -251,7 +251,7 @@ export function Header({ onOpenSpecs }: { onOpenSpecs: () => void }) {
                 </Button>
               </div>
               <p className="px-1 pb-1.5 text-[11px] leading-snug text-muted">
-                Picking a group selects its rows on the floor plan.
+                Picking a group selects its rows on the floor plan and in 3D.
               </p>
               <ul className="max-h-56 space-y-1 overflow-y-auto custom-scroll">
                 {groups.map((g) => (

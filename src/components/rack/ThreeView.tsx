@@ -1,6 +1,6 @@
 import { OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Box, PackageOpen, RotateCcw } from "lucide-react";
+import { Box, Crosshair, PackageOpen, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
@@ -24,7 +24,14 @@ import {
 } from "@/lib/rack/chain-link";
 import { guardRailPath } from "@/lib/rack/guard-rail";
 import { palletLoads } from "@/lib/rack/pallet-loads";
+import { wholeGroupSelection } from "@/lib/rack/plan-select";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
+import {
+  focusCameraForBounds,
+  rackRowKey,
+  selectedRackRowKeys,
+  selectionBoundsIn,
+} from "@/lib/rack/three-focus";
 import type {
   BuildingFeature,
   ChainLinkFence,
@@ -47,11 +54,17 @@ function InstancedBoxes({
   color,
   roughness = 0.45,
   metalness = 0.18,
+  emissive,
+  emissiveIntensity = 0,
+  opacity = 1,
 }: {
   items: BoxItem[];
   color: string;
   roughness?: number;
   metalness?: number;
+  emissive?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
@@ -77,7 +90,16 @@ function InstancedBoxes({
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, items.length]}>
       <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial color={color} roughness={roughness} metalness={metalness} />
+      <meshStandardMaterial
+        color={color}
+        roughness={roughness}
+        metalness={metalness}
+        emissive={emissive ?? "#000000"}
+        emissiveIntensity={emissiveIntensity}
+        transparent={opacity < 1}
+        opacity={opacity}
+        depthWrite={opacity >= 1}
+      />
     </instancedMesh>
   );
 }
@@ -152,14 +174,18 @@ function braceItem(
   };
 }
 
+export type RowHighlight = "selected" | "dimmed" | "none";
+
 function RackRow({
   group,
   rowIndex,
   showPallets,
+  highlight = "none",
 }: {
   group: ConfigGroup;
   rowIndex: number;
   showPallets: boolean;
+  highlight?: RowHighlight;
 }) {
   const bayConfigs = Array.from({ length: Math.max(1, group.baysPerRow) }, (_, b) =>
     resolveBay(group, rowIndex, b),
@@ -424,28 +450,39 @@ function RackRow({
     isSupports,
   ]);
 
+  // Selected rows glow amber (frame strongest, pallets/cargo lighter so the
+  // highlight reads with pallets on or off); unselected rows fade back while
+  // a selection exists, so the picked group stands out from the building.
+  const dimmed = highlight === "dimmed";
+  const glow = highlight === "selected" ? "#f59e0b" : undefined;
+  const opacity = dimmed ? 0.14 : 1;
+  const frameGlow = highlight === "selected" ? 0.55 : 0;
+  const loadGlow = highlight === "selected" ? 0.22 : 0;
   return (
     <group>
-      <InstancedBoxes items={built.columns} color={group.uprightColor} roughness={0.4} />
+      <InstancedBoxes items={built.columns} color={group.uprightColor} roughness={0.4} emissive={glow} emissiveIntensity={frameGlow} opacity={opacity} />
       <InstancedBoxes
         items={built.braces}
         color={group.uprightColor}
         roughness={0.42}
         metalness={0.22}
+        emissive={glow}
+        emissiveIntensity={frameGlow}
+        opacity={opacity}
       />
-      <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} />
-      <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} />
-      <InstancedBoxes items={built.palletBoards} color="#f0d3a4" roughness={0.78} metalness={0.02} />
-      <InstancedBoxes items={built.palletBottoms} color="#e2c08a" roughness={0.8} metalness={0.02} />
-      <InstancedBoxes items={built.palletStringers} color="#c9a36e" roughness={0.84} metalness={0.02} />
-      <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} />
-      <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} />
-      <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} />
-      <InstancedBoxes items={built.channels} color="#7b8794" roughness={0.38} metalness={0.55} />
-      <InstancedBoxes items={built.planks} color="#94a3b8" roughness={0.4} metalness={0.45} />
-      <InstancedBoxes items={built.slots} color="#1e293b" roughness={0.7} metalness={0.2} />
-      <InstancedBoxes items={built.supports} color="#475569" roughness={0.45} metalness={0.3} />
-      <InstancedBoxes items={built.wires} color="#cfd6dd" roughness={0.28} metalness={0.72} />
+      <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} emissive={glow} emissiveIntensity={frameGlow} opacity={opacity} />
+      <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.palletBoards} color="#f0d3a4" roughness={0.78} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.palletBottoms} color="#e2c08a" roughness={0.8} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.palletStringers} color="#c9a36e" roughness={0.84} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.channels} color="#7b8794" roughness={0.38} metalness={0.55} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.planks} color="#94a3b8" roughness={0.4} metalness={0.45} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.slots} color="#1e293b" roughness={0.7} metalness={0.2} opacity={opacity} />
+      <InstancedBoxes items={built.supports} color="#475569" roughness={0.45} metalness={0.3} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.wires} color="#cfd6dd" roughness={0.28} metalness={0.72} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
     </group>
   );
 }
@@ -1001,8 +1038,11 @@ function ChainLinkFences({ origin }: { origin: { xFt: number; yFt: number } }) {
   );
 }
 
-function Scene() {
+function Scene({ isolate }: { isolate: boolean }) {
   const groups = useRackStore((s) => s.groups);
+  const selectedItems = useRackStore((s) => s.selectedItems);
+  const selectedKeys = useMemo(() => selectedRackRowKeys(selectedItems), [selectedItems]);
+  const hasSelection = selectedKeys.size > 0;
   const safety = useRackStore((s) => s.safetyElements);
   const features = useRackStore((s) => s.buildingFeatures);
   const showPallets = useRackStore((s) => s.showPallets);
@@ -1014,6 +1054,14 @@ function Scene() {
     <>
       {visible.map((group) =>
         group.rowLayouts.map((row, rIdx) => {
+          const highlight: RowHighlight = !hasSelection
+            ? "none"
+            : selectedKeys.has(rackRowKey(groups.indexOf(group), rIdx))
+              ? "selected"
+              : "dimmed";
+          // Isolate hides unselected rows entirely; walls/features stay so
+          // the group keeps its place in the building.
+          if (isolate && highlight === "dimmed") return null;
           const { lengthFt, depthFt } = rowFootprint(group, rIdx);
           const dx = (row.xFt + lengthFt / 2 - origin.xFt) * 12;
           const dz = (row.yFt + depthFt / 2 - origin.yFt) * 12;
@@ -1023,7 +1071,7 @@ function Scene() {
               position={[dx, 0, dz]}
               rotation={[0, (-row.rotation * Math.PI) / 180, 0]}
             >
-              <RackRow group={group} rowIndex={rIdx} showPallets={showPallets} />
+              <RackRow group={group} rowIndex={rIdx} showPallets={showPallets} highlight={highlight} />
             </group>
           );
         }),
@@ -1045,14 +1093,28 @@ function Scene() {
   );
 }
 
-function CameraRig({ resetKey }: { resetKey: number }) {
+function CameraRig({ resetKey, focusKey }: { resetKey: number; focusKey: number }) {
   const facility = useRackStore((s) => s.facility);
   const viewReset = useRackStore((s) => s.viewReset);
+  const groups = useRackStore((s) => s.groups);
+  const selectedItems = useRackStore((s) => s.selectedItems);
   const { camera, controls, invalidate, size } = useThree();
+  const bounds = useMemo(
+    () => selectionBoundsIn(groups, selectedItems),
+    [groups, selectedItems],
+  );
+  const signature = useMemo(
+    () => [...selectedRackRowKeys(selectedItems)].sort().join(","),
+    [selectedItems],
+  );
+  const framedSignature = useRef<string | null>(null);
+  const framedFocusKey = useRef(0);
+  const homeReset = useRef({ resetKey, viewReset });
 
-  useLayoutEffect(() => {
-    const aspect = size.height > 0 ? size.width / size.height : 1.6;
-    const view = studioCamera(facility, aspect, 40);
+  const applyView = (view: {
+    position: [number, number, number];
+    target: [number, number, number];
+  }) => {
     camera.position.set(view.position[0], view.position[1], view.position[2]);
     camera.lookAt(view.target[0], view.target[1], view.target[2]);
     const perspective = camera as THREE.PerspectiveCamera;
@@ -1069,7 +1131,75 @@ function CameraRig({ resetKey }: { resetKey: number }) {
       ctrl.update?.();
     }
     invalidate();
+  };
+
+  // Mount, facility change, Reset view, and resize land on a framing: the
+  // selected rows when a selection exists (so arriving in 3D with a group
+  // picked shows that group), the whole building after an explicit reset.
+  useLayoutEffect(() => {
+    const aspect = size.height > 0 ? size.width / size.height : 1.6;
+    const resetPressed =
+      homeReset.current.resetKey !== resetKey || homeReset.current.viewReset !== viewReset;
+    homeReset.current = { resetKey, viewReset };
+    if (bounds && !resetPressed) {
+      applyView(focusCameraForBounds(bounds, aspect, 40));
+      framedSignature.current = signature;
+    } else {
+      applyView(studioCamera(facility, aspect, 40));
+      framedSignature.current = signature;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, controls, facility, invalidate, resetKey, size.height, size.width, viewReset]);
+
+  // Cycling groups (or picking a row) while in 3D glides the camera to frame
+  // the newly selected rows. Grabbing the view cancels the glide.
+  useEffect(() => {
+    if (!bounds) return;
+    if (framedSignature.current === signature && framedFocusKey.current === focusKey) return;
+    framedSignature.current = signature;
+    framedFocusKey.current = focusKey;
+    const aspect = size.height > 0 ? size.width / size.height : 1.6;
+    const view = focusCameraForBounds(bounds, aspect, 40);
+    const ctrl = controls as unknown as {
+      target?: THREE.Vector3;
+      update?: () => void;
+      addEventListener?: (type: string, fn: () => void) => void;
+      removeEventListener?: (type: string, fn: () => void) => void;
+    } | null;
+    const fromPos = camera.position.clone();
+    const fromTarget = ctrl?.target?.clone() ?? new THREE.Vector3(...view.target);
+    const toPos = new THREE.Vector3(...view.position);
+    const toTarget = new THREE.Vector3(...view.target);
+    let raf = 0;
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+    ctrl?.addEventListener?.("start", cancel);
+    const start = performance.now();
+    const duration = 650;
+    const step = (now: number) => {
+      if (cancelled) return;
+      const t = Math.min(1, (now - start) / duration);
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      camera.position.lerpVectors(fromPos, toPos, ease);
+      if (ctrl?.target) {
+        ctrl.target.lerpVectors(fromTarget, toTarget, ease);
+        ctrl.update?.();
+      } else {
+        camera.lookAt(toTarget);
+      }
+      invalidate();
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => {
+      cancel();
+      ctrl?.removeEventListener?.("start", cancel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, focusKey]);
 
   return null;
 }
@@ -1126,7 +1256,19 @@ export function ThreeView() {
   const setAutoRotate = useRackStore((s) => s.setAutoRotate);
   const setShowPallets = useRackStore((s) => s.setShowPallets);
   const group = useActiveGroup();
+  const groups = useRackStore((s) => s.groups);
+  const selectedItems = useRackStore((s) => s.selectedItems);
   const [resetKey, setResetKey] = useState(0);
+  const [focusKey, setFocusKey] = useState(0);
+  const [isolate, setIsolate] = useState(false);
+  const selectedRows = selectedRackRowKeys(selectedItems).size;
+  const wholeGroup = wholeGroupSelection(groups, selectedItems);
+  const selectionLabel =
+    selectedRows === 0
+      ? "no rows selected"
+      : wholeGroup
+        ? `${wholeGroup.id} · all ${selectedRows} rows highlighted`
+        : `${selectedRows} row${selectedRows === 1 ? "" : "s"} highlighted`;
 
   return (
     <div className="relative min-h-0 flex-1 touch-none bg-paper">
@@ -1147,7 +1289,7 @@ export function ThreeView() {
         <directionalLight position={[-180, 180, -120]} intensity={0.32} />
         <directionalLight position={[40, 120, -200]} intensity={0.22} />
         <gridHelper args={[2400, 80, "#94a3b8", "#cbd5e1"]} />
-        <Scene />
+        <Scene isolate={isolate} />
         <OrbitControls
           makeDefault
           enableDamping
@@ -1161,7 +1303,7 @@ export function ThreeView() {
         />
         <BlockBrowserGestures />
         <PauseWhenHidden />
-        <CameraRig resetKey={resetKey} />
+        <CameraRig resetKey={resetKey} focusKey={focusKey} />
       </Canvas>
       <div className="no-print absolute top-4 left-4 max-w-[min(100%-2rem,20rem)] rounded-xl border border-border bg-background/92 p-3 text-xs shadow-xl">
         <div className="font-semibold">3D camera</div>
@@ -1192,9 +1334,28 @@ export function ThreeView() {
             <RotateCcw className="size-3" />
             Reset view
           </button>
+          <button
+            type="button"
+            onClick={() => setFocusKey((n) => n + 1)}
+            disabled={selectedRows === 0}
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-surface px-2 hover:bg-surface-elevated disabled:opacity-40"
+          >
+            <Crosshair className="size-3" />
+            Focus selected rows
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsolate(!isolate)}
+            aria-pressed={isolate}
+            className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-2 hover:bg-surface-elevated"
+          >
+            Isolate selected {isolate ? "on" : "off"}
+          </button>
         </div>
         <p className="mt-2 text-muted">
-          {group.id} pick-face focus · {showPallets ? "hide pallets to see wire decks" : "wire decks visible"}
+          {group.id} · {selectionLabel}
+          {isolate && selectedRows > 0 ? " · other rows hidden" : ""} ·{" "}
+          {showPallets ? "hide pallets to see wire decks" : "wire decks visible"}
         </p>
       </div>
     </div>
