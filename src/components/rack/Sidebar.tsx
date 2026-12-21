@@ -107,6 +107,9 @@ export function Sidebar() {
               </button>
             ))}
           </div>
+          <p className="mt-2 text-[11px] leading-snug text-muted">
+            Picking a group selects its rows on the floor plan.
+          </p>
         </section>
 
         <section className="rounded-xl border border-border bg-surface-elevated p-3">

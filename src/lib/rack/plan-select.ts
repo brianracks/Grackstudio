@@ -268,3 +268,44 @@ export function itemsInBox(
   }
   return hits;
 }
+
+/**
+ * Every floor-plan row belonging to a group, as a selection. Picking a group
+ * (header menu, config specs) selects its racks on the plan so the group being
+ * edited is the group highlighted. A group hidden from the plan selects
+ * nothing: invisible rows must not sit in the selection where Delete or
+ * Rotate could act on them unseen.
+ */
+export function groupRackSelection(groups: ConfigGroup[], groupId: string): FloorPlanItem[] {
+  const groupIndex = groups.findIndex((g) => g.id === groupId);
+  if (groupIndex < 0) return [];
+  const group = groups[groupIndex];
+  if (group.visibleInFloorPlan === false) return [];
+  return group.rowLayouts.map((_, rowIndex) => ({
+    type: "rack" as const,
+    groupIndex,
+    rowIndex,
+  }));
+}
+
+/**
+ * The group whose every row — and nothing else — is selected, or null. Lets
+ * the plan label a group selection by group ("G1 · all 7 rows") instead of a
+ * bare row count, so scoped actions like Delete read clearly.
+ */
+export function wholeGroupSelection(
+  groups: ConfigGroup[],
+  selected: FloorPlanItem[],
+): ConfigGroup | null {
+  if (selected.length === 0) return null;
+  const first = selected[0];
+  if (first.type !== "rack") return null;
+  const group = groups[first.groupIndex];
+  if (!group || group.rowLayouts.length !== selected.length) return null;
+  const rows = new Set<number>();
+  for (const item of selected) {
+    if (item.type !== "rack" || item.groupIndex !== first.groupIndex) return null;
+    rows.add(item.rowIndex);
+  }
+  return rows.size === group.rowLayouts.length ? group : null;
+}
