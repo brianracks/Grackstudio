@@ -242,6 +242,7 @@ export function DigitizerView() {
   const [source, setSource] = useState<string | null>(null);
   const [detection, setDetection] = useState<PlanRowsDetection | null>(null);
   const [planLayout, setPlanLayout] = useState<DigitizedPlanLayout | null>(null);
+  const [planWarning, setPlanWarning] = useState<string | null>(null);
   const [review, setReview] = useState<DigitizerTypeReview[] | null>(null);
   const [typeSpecs, setTypeSpecs] = useState<DigitizedTypeSpec[]>([]);
   const [scope, setScope] = useState<"add" | "replace">("add");
@@ -260,7 +261,7 @@ export function DigitizerView() {
         : Math.max(15, ...groups.flatMap((g) => g.rowLayouts.map((row) => row.yFt + 20)));
     return buildDigitizedGroups(review, template, {
       existingGroups: scope === "add" ? groups : [],
-      aisleFt: facility.aisleWidthFt,
+      aisleFt: planLayout?.facility.aisleWidthFt ?? facility.aisleWidthFt,
       startYFt,
       plan: planLayout,
     });
@@ -294,6 +295,7 @@ export function DigitizerView() {
     setSource(null);
     setDetection(null);
     setPlanLayout(null);
+    setPlanWarning(null);
     setReview(null);
     setTypeSpecs([]);
     setAppliedKey(null);
@@ -336,6 +338,65 @@ export function DigitizerView() {
           })
           .map((text) => ({ ...text, x: text.x / rasterScale, y: text.y / rasterScale })),
       ];
+      // Plan building is independent of spec parsing and of review
+      // edits: a spec failure or an early count edit must never
+      // silently drop the building footprint and row placement (that
+      // silent degradation stacked every row in a default building).
+      const buildPlan = (
+        finalDetection: PlanRowsDetection | null,
+        reviewForBeam: DigitizerTypeReview[],
+        dimensionFeet: number[],
+        fallbackBeamIn?: number,
+      ) => {
+        if (!finalDetection || finalDetection.placements.length === 0) {
+          setPlanWarning(
+            "No rack rows were detected, so no floor plan could be built from this sheet.",
+          );
+          return;
+        }
+        try {
+          const seeds = finalDetection.placements.map((placement) => ({
+            x: placement.x + placement.width / 2,
+            y: placement.y + placement.height / 2,
+          }));
+          const footprint = detectPlanFootprint(pixels, seeds);
+          if (!footprint) {
+            setPlanWarning(
+              "The building outline could not be detected on this sheet, so rows will stack in the current building instead of landing at their drawn positions. Check the floor plan after applying.",
+            );
+            return;
+          }
+          const layout = buildDigitizedPlanLayout({
+            detection: finalDetection,
+            footprint,
+            texts: mergedTexts.map((text) => ({
+              ...text,
+              x: text.x * rasterScale,
+              y: text.y * rasterScale,
+            })),
+            rasterScale,
+            beamLengthIn: reviewForBeam[0]?.beamLengthIn ?? fallbackBeamIn ?? 96,
+            dimensionFeet,
+          });
+          if (!layout) {
+            setPlanWarning(
+              "The drawing scale could not be determined, so rows will stack in the current building instead of landing at their drawn positions. Check the floor plan after applying.",
+            );
+            return;
+          }
+          setPlanLayout(layout);
+          if (layout.warnings.length > 0) setPlanWarning(layout.warnings.join(" "));
+          // A layout drawing replaces the starter board so its
+          // building and rack positions show up in the floor plan.
+          setScope("replace");
+        } catch (planError) {
+          setPlanLayout(null);
+          setPlanWarning(
+            `Floor-plan detection failed (${planError instanceof Error ? planError.message : "unknown error"}), so rows will stack in the current building. Check the floor plan after applying.`,
+          );
+        }
+      };
+
       if (mergedTexts.length === 0) {
         const message =
           recognized.warning ??
@@ -345,6 +406,7 @@ export function DigitizerView() {
           setError(message);
           toast.error(message);
         }
+        buildPlan(detected, [], []);
         return;
       }
       const result = digitizeFromTexts(
@@ -357,6 +419,7 @@ export function DigitizerView() {
           setError(result.error);
           toast.error(result.error);
         }
+        buildPlan(detected, [], []);
         return;
       }
       setSpecs(result.specs);
@@ -373,60 +436,55 @@ export function DigitizerView() {
       }
       // Re-run detection with positioned words so single-letter cell
       // labels can name the types, then merge per-type elevation specs.
-      // Never overwrite counts already edited in review.
-      if (!editedRef.current) {
-        const pixelTexts = [
-          ...pdfTexts.map((text) => ({ x: text.x * rasterScale, y: text.y * rasterScale, text: text.text })),
-          ...ocrTexts.map((text) => ({ x: text.x, y: text.y, text: text.text })),
-        ];
-        let redetected: PlanRowsDetection | null = null;
-        try {
-          redetected = detectPlanRows(pixels, pixelTexts);
-        } catch {
-          redetected = null;
-        }
-        const finalDetection = redetected ?? detected;
-        if (finalDetection) {
-          setDetection(finalDetection);
-          const nextReview = reviewFromDetection(finalDetection, result.typeSpecs, result.specs);
+      // Edited counts are kept; spec fields the sheet read still fill
+      // in around them. Plan building runs either way.
+      const pixelTexts = [
+        ...pdfTexts.map((text) => ({ x: text.x * rasterScale, y: text.y * rasterScale, text: text.text })),
+        ...ocrTexts.map((text) => ({ x: text.x, y: text.y, text: text.text })),
+      ];
+      let redetected: PlanRowsDetection | null = null;
+      try {
+        redetected = detectPlanRows(pixels, pixelTexts);
+      } catch {
+        redetected = null;
+      }
+      const finalDetection = redetected ?? detected;
+      let reviewForBeam: DigitizerTypeReview[] = [];
+      if (finalDetection) {
+        setDetection(finalDetection);
+        const nextReview = reviewFromDetection(finalDetection, result.typeSpecs, result.specs);
+        if (!editedRef.current) {
           setReview(nextReview);
-          try {
-            const count = finalDetection.placements.length;
-            const anchor =
-              count > 0
-                ? {
-                    x:
-                      finalDetection.placements.reduce((sum, p) => sum + p.x + p.width / 2, 0) /
-                      count,
-                    y:
-                      finalDetection.placements.reduce((sum, p) => sum + p.y + p.height / 2, 0) /
-                      count,
-                  }
-                : null;
-            const footprint = detectPlanFootprint(pixels, anchor);
-            if (footprint) {
-              const layout = buildDigitizedPlanLayout({
-                detection: finalDetection,
-                footprint,
-                texts: mergedTexts.map((text) => ({
-                  ...text,
-                  x: text.x * rasterScale,
-                  y: text.y * rasterScale,
-                })),
-                rasterScale,
-                beamLengthIn: nextReview[0]?.beamLengthIn ?? result.specs.beamLength ?? 96,
-                dimensionFeet: result.measurements.map((measurement) => measurement.feet),
-              });
-              setPlanLayout(layout);
-              // A layout drawing replaces the starter board so its
-              // building and rack positions show up in the floor plan.
-              setScope("replace");
-            }
-          } catch {
-            setPlanLayout(null);
-          }
+          reviewForBeam = nextReview;
+        } else {
+          reviewForBeam = nextReview;
+          setReview((current) =>
+            (current ?? nextReview).map((type) => {
+              const read = nextReview.find(
+                (candidate) =>
+                  candidate.label.replace(/^type\s+/i, "").toUpperCase() ===
+                  type.label.replace(/^type\s+/i, "").toUpperCase(),
+              );
+              if (!read) return type;
+              return {
+                ...type,
+                manufacturer: type.manufacturer ?? read.manufacturer,
+                frameHeightIn: type.frameHeightIn ?? read.frameHeightIn,
+                beamLengthIn: type.beamLengthIn ?? read.beamLengthIn,
+                frameDepthIn: type.frameDepthIn ?? read.frameDepthIn,
+                beamLevelsIn:
+                  type.beamLevelsIn.length > 0 ? type.beamLevelsIn : read.beamLevelsIn,
+              };
+            }),
+          );
         }
       }
+      buildPlan(
+        finalDetection,
+        reviewForBeam,
+        result.measurements.map((measurement) => measurement.feet),
+        result.specs.beamLength,
+      );
       toast.success(
         detected
           ? "Layout digitized — review, then tap Apply to floor plan"
@@ -453,7 +511,7 @@ export function DigitizerView() {
     if (previewGroups.length === 0 || alreadyApplied) return;
     applyLayout(previewGroups, scope, planLayout?.facility);
     setAppliedKey(reviewKey);
-    if (planLayout && scope === "replace") {
+    if (planLayout) {
       setTab("floorplan");
       toast.success("Floor plan, rack orientation, specs and beam elevations updated");
     } else {
@@ -615,6 +673,11 @@ export function DigitizerView() {
                 positions and orientation.
               </p>
             ) : null}
+            {planWarning ? (
+              <p className="rounded-md border border-danger/50 bg-danger/10 px-3 py-2 text-sm font-semibold text-danger">
+                {planWarning}
+              </p>
+            ) : null}
             {detection?.notes.map((note) => (
               <p key={note} className="text-xs text-muted">
                 {note}
@@ -668,6 +731,23 @@ export function DigitizerView() {
                   </Button>
                 </div>
 
+                {(() => {
+                  const inherited = [
+                    !type.manufacturer && template ? `manufacturer (${template.manufacturer})` : null,
+                    type.frameHeightIn == null && template ? `frame height (${template.uprightHeight}")` : null,
+                    type.beamLengthIn == null && template ? `beam length (${template.beamLength}")` : null,
+                    type.frameDepthIn == null && template ? `depth (${template.uprightDepth}")` : null,
+                    type.beamLevelsIn.length === 0 && template
+                      ? `beam levels (${template.beamLevels.map((l) => l.height).join(", ")}")`
+                      : null,
+                  ].filter(Boolean);
+                  return inherited.length > 0 ? (
+                    <p className="text-xs font-semibold text-danger">
+                      Not read from the sheet — will inherit the active group:{" "}
+                      {inherited.join(", ")}. Set {type.label} values below before applying.
+                    </p>
+                  ) : null;
+                })()}
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -891,7 +971,12 @@ export function DigitizerView() {
             )}
 
             <div className="space-y-2">
-              <span className="text-[11px] text-muted">Apply scope</span>
+              <span className="text-[11px] text-muted">
+                Apply scope
+                {planLayout
+                  ? " — the drawing's building applies in both scopes, since the rows were placed against it"
+                  : ""}
+              </span>
               <div className="flex overflow-hidden rounded-md border border-border">
                 <button
                   type="button"
@@ -966,9 +1051,11 @@ export function DigitizerView() {
         <div className="sticky bottom-0 z-20 -mx-4 -mb-4 mt-4 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:-mb-6 sm:px-6">
           <div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-muted">
-              {planLayout
-                ? `Building ${formatPlanLength(planLayout.facility.widthFt)} × ${formatPlanLength(planLayout.facility.lengthFt)} · ${totalBayFaces} bay faces · applies to floor plan, racks, specs and levels`
-                : `${totalBayFaces} bay faces · applies digitized rows and specs`}
+              {planWarning
+                ? `⚠ ${planWarning}`
+                : planLayout
+                  ? `Building ${formatPlanLength(planLayout.facility.widthFt)} × ${formatPlanLength(planLayout.facility.lengthFt)} · ${totalBayFaces} bay faces · applies to floor plan, racks, specs and levels`
+                  : `${totalBayFaces} bay faces · applies digitized rows and specs`}
             </p>
             <Button
               type="button"

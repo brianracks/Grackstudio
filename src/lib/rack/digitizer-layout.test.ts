@@ -67,7 +67,7 @@ describe("buildDigitizedGroups", () => {
         frameHeightIn: 288,
         beamLengthIn: 96,
         frameDepthIn: 42,
-        beamLevelsIn: [24, 48, 100, 152, 216, 280],
+        beamLevelsIn: [126, 202],
         rows: [
           { double: true, bays: 5, count: 5 },
           { double: false, bays: 7, count: 1 },
@@ -80,7 +80,7 @@ describe("buildDigitizedGroups", () => {
         frameHeightIn: 240,
         beamLengthIn: 96,
         frameDepthIn: 42,
-        beamLevelsIn: [36, 84, 132, 180, 228],
+        beamLevelsIn: [126, 202],
         rows: [
           { double: true, bays: 5, count: 6 },
           { double: false, bays: 8, count: 1 },
@@ -110,14 +110,14 @@ describe("buildDigitizedGroups", () => {
     const { totals, lines } = digitizedQuantities(groups);
     // By hand. Bay faces: A = 5*2*5 + 7 + 5 = 62, B = 6*2*5 + 8 = 68.
     // Frames (bays+1 per face): A = 5*2*6 + 8 + 6 = 74, B = 6*2*6 + 9 = 81.
-    // Beams (2 per level per bay face): A = 62*6*2 = 744, B = 68*5*2 = 680.
-    // Wire decking (2 per level per 96" bay face): same 744 + 680.
+    // Beams (2 per level per bay face, 2 drawn levels each type):
+    // A = 62*2*2 = 248, B = 68*2*2 = 272. Wire decking same.
     // Row spacers (double rows, 3 per frame line over 192"): A = 5*6*3 = 90,
     // B = 6*6*3 = 108. Anchors 2/frame, column protectors 1/frame.
     assert.deepEqual(totals, {
       uprightFrames: 155,
-      beams: 1424,
-      decking: 1424,
+      beams: 520,
+      decking: 520,
       rowSpacers: 198,
       anchors: 310,
       columnProtectors: 155,
@@ -128,7 +128,7 @@ describe("buildDigitizedGroups", () => {
     assert.ok(beamLines.every((line) => line.description.startsWith('96" L x 4" face')));
     assert.equal(
       beamLines.reduce((sum, line) => sum + line.qty, 0),
-      1424,
+      520,
     );
   });
 
@@ -249,11 +249,13 @@ describe("extractTypeSpecs", () => {
       t("24'-0\"", 124, 1418), t("8'-0\"", 327, 1169), t("42 \"", 154, 1169),
       t("64 \"", 219, 1247), t("64 \"", 219, 1342), t("52 \"", 219, 1429),
       t("52 \"", 219, 1507), t("24 \"", 219, 1564), t("24 \"", 219, 1600),
+      t("76 \"", 439, 1382), t("126 \"", 439, 1538),
       t("TYPE", 180, 1700), t("A", 230, 1700), t("MECALUX", 200, 1740),
       // Elevation B (right): 20' frame, spacing column x=722
       t("20'-0\"", 628, 1454), t("8'-0\"", 817, 1241), t("42 \"", 658, 1241),
       t("48 \"", 722, 1309), t("48 \"", 722, 1381), t("48 \"", 722, 1453),
       t("48 \"", 722, 1525), t("36 \"", 722, 1588),
+      t("76 \"", 929, 1382), t("126 \"", 929, 1538),
       t("TYPE B RACK ELEVATION", 700, 1700), t("UNARCO", 710, 1740),
     ];
     const specs = extractTypeSpecs(texts, analyzeDrawingDimensions(texts));
@@ -261,11 +263,11 @@ describe("extractTypeSpecs", () => {
     assert.equal(specs[0].label, "Type A");
     assert.equal(specs[0].manufacturer, "Mecalux");
     assert.equal(specs[0].frameHeightIn, 288);
-    assert.deepEqual(specs[0].beamLevelsIn, [24, 48, 100, 152, 216, 280]);
+    assert.deepEqual(specs[0].beamLevelsIn, [126, 202]);
     assert.equal(specs[1].label, "Type B");
     assert.equal(specs[1].manufacturer, "Unarco");
     assert.equal(specs[1].frameHeightIn, 240);
-    assert.deepEqual(specs[1].beamLevelsIn, [36, 84, 132, 180, 228]);
+    assert.deepEqual(specs[1].beamLevelsIn, [126, 202]);
   });
 
   it("assigns elevations left-to-right when type labels were not read", () => {
@@ -286,5 +288,53 @@ describe("extractTypeSpecs", () => {
         ["Type B", 240, 5],
       ],
     );
+  });
+});
+
+describe("placement matching after review edits", () => {
+  it("edited bay counts keep their drawn placement instead of stacking", () => {
+    const groups = buildDigitizedGroups(
+      [{
+        label: "Type A",
+        manufacturer: "Mecalux",
+        frameHeightIn: 288,
+        beamLengthIn: 96,
+        frameDepthIn: 42,
+        beamLevelsIn: [126, 202],
+        // Reviewer corrected 5 -> 7 bays after detection placed a 5.
+        rows: [{ double: false, bays: 7, count: 1 }],
+      }],
+      template,
+      {
+        existingGroups: [template],
+        aisleFt: 5,
+        startYFt: 15,
+        plan: {
+          facility: { widthFt: 224.33, lengthFt: 96, aisleWidthFt: 5 },
+          placements: [
+            { label: "Type A", double: false, bays: 5, xFt: 16.63, yFt: 19.4, rotation: 90 },
+          ],
+          ftPerPx: 0.128,
+          scaleSource: "row-spacing",
+          warnings: [],
+        },
+      },
+    );
+    assert.equal(groups[0].rowLayouts[0].xFt, 16.63);
+    assert.equal(groups[0].rowLayouts[0].rotation, 90);
+  });
+
+  it("Type 3 label matches Type B placements and specs", () => {
+    const review = reviewFromDetection(
+      {
+        types: [{ label: "Type 3", rows: [{ double: true, bays: 5, count: 6 }], bayFaces: 60, labeledFaces: 12, faces: 12 }],
+        faces: 12, bayFaces: 60, orientation: "vertical", confidence: "medium",
+        notes: [], placements: [], pitchPx: 69, faceWidthPx: 26,
+      },
+      [{ label: "Type B", manufacturer: "Unarco", frameHeightIn: 240, beamLengthIn: 96, frameDepthIn: 42, beamLevelsIn: [126, 202] }],
+      null,
+    );
+    assert.equal(review[0].manufacturer, "Unarco");
+    assert.equal(review[0].frameHeightIn, 240);
   });
 });

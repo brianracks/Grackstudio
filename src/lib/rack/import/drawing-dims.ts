@@ -48,8 +48,10 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
   // A sheet can stack two elevation chains on the same x (Type A above
   // Type B), so each column is also split wherever the gap between
   // consecutive labels is much larger than the spacing itself.
+  // Up to 180": a front elevation's floor-to-first-beam dimension
+  // (126" on Brian's sheets) is a level spacing, not a plan dimension.
   const spacingCandidates = measurements.filter(
-    (m) => m.inches >= 18 && m.inches <= 96 && !/'/.test(m.raw),
+    (m) => m.inches >= 18 && m.inches <= 180 && !/'/.test(m.raw),
   );
   const columns: ExtractedMeasurement[][] = [];
   for (const candidate of spacingCandidates) {
@@ -74,7 +76,11 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
             : gap;
         // A new chain starts on a clear vertical break (a second
         // elevation below the first on the same dimension line).
-        if (gap > Math.max(36, medianGap * 2.2)) {
+        // Absolute cap too: with no prior gaps the median is the gap
+        // itself, which let a plan aisle label (60" at the top of the
+        // sheet) chain onto an elevation depth callout far below and
+        // invent a bogus third elevation.
+        if (gap > 240 || gap > Math.max(36, medianGap * 2.2)) {
           if (chain.length > 0) chains.push(chain);
           chain = [];
           gaps = [];
@@ -94,7 +100,16 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
       if (chain.length < 2) return false;
       if (chain.length >= 3) return true;
       const total = chain.reduce((sum, m) => sum + m.inches, 0);
-      return frameHeights.some((height) => height >= total && height - total <= 48);
+      // Two-label front-elevation chain (126" to first beam, 76" to
+      // the next): total sits well below the frame top, unlike a
+      // bracing panel-point chain that nearly reaches it.
+      const frontChain =
+        Math.max(...chain.map((m) => m.inches)) >= 90 &&
+        frameHeights.some((height) => total < height);
+      return (
+        frontChain ||
+        frameHeights.some((height) => height >= total && height - total <= 48)
+      );
     })
     .sort(
       (a, b) =>
@@ -117,12 +132,16 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
     // center so stacked elevations get their own frame/beam/depth.
     const nearest = (
       accept: (m: ExtractedMeasurement) => boolean,
+      xWeight = 1,
     ): ExtractedMeasurement | null => {
       let best: ExtractedMeasurement | null = null;
       let bestDistance = Infinity;
       for (const measurement of measurements) {
         if (assigned.has(measurement) || !accept(measurement)) continue;
-        const distance = Math.hypot(measurement.x - centerX, measurement.y - centerY);
+        const distance = Math.hypot(
+          (measurement.x - centerX) * xWeight,
+          measurement.y - centerY,
+        );
         if (distance < bestDistance) {
           bestDistance = distance;
           best = measurement;
@@ -130,22 +149,35 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
       }
       return best;
     };
-    const frameCallout = nearest((m) => m.inches >= 120 && m.inches <= 360);
+    // Elevations sit side by side, so horizontal distance decides
+    // which frame/beam callout belongs to a chain; plain Euclidean
+    // distance let Type A's front chain steal Type B's 20' frame
+    // callout because it sat a few points closer vertically.
+    const frameCallout = nearest((m) => m.inches >= 120 && m.inches <= 360, 3);
     const frameHeightIn =
       frameCallout?.inches ??
       frameHeights.find((height) => height >= total && height - total <= 48) ??
       frameHeights[index] ??
       frameHeights[0] ??
       null;
-    if (frameCallout) assigned.add(frameCallout);
+    // Callouts are not consumed: the side (bracing) and front (beam
+    // level) chains of one elevation share frame/beam/depth callouts,
+    // and two elevations can share a frame height.
     const beamCallout =
-      nearest((m) => m.inches >= 48 && m.inches <= 168 && /'|ft/.test(m.raw)) ??
+      nearest((m) => m.inches >= 48 && m.inches <= 168 && /'|ft/.test(m.raw), 3) ??
       nearest((m) => m.inches >= 48 && m.inches <= 168);
-    if (beamCallout) assigned.add(beamCallout);
+
+    // A value repeated all over the plan (60" aisle labels) is not a
+    // frame depth, however close one instance sits to the chain.
+    const valueCounts = new Map<number, number>();
+    for (const m of measurements) valueCounts.set(m.inches, (valueCounts.get(m.inches) ?? 0) + 1);
     const depthCallout = nearest(
-      (m) => m.inches >= 36 && m.inches <= 60 && !/'/.test(m.raw),
+      (m) =>
+        m.inches >= 36 &&
+        m.inches <= 60 &&
+        !/'/.test(m.raw) &&
+        (valueCounts.get(m.inches) ?? 0) < 4,
     );
-    if (depthCallout) assigned.add(depthCallout);
     const beamLengthIn = beamCallout?.inches ?? null;
     const frameDepthIn = depthCallout?.inches ?? null;
     const beamElevationsIn: number[] = [];
@@ -167,9 +199,75 @@ export function analyzeDrawingDimensions(texts: SrcText[]): DrawingDimensionAnal
     };
   });
 
+  // One elevation can produce two chains: the side frame's bracing
+  // panel points (64/64/52/52/24/24) and the front elevation's beam
+  // levels (126 + 76). They share frame/beam callouts; keep the front
+  // chain — its spacings are the beam elevations actually drawn —
+  // instead of reporting panel points as beam levels.
+  // A front chain is exactly two labels (floor-to-first-beam, then
+  // beam-to-beam); a 3+ label chain is a side/panel chain even when
+  // one spacing reaches 90".
+  const isFront = (e: ElevationProposal) =>
+    e.levelSpacingsIn.length === 2 &&
+    Math.max(...e.levelSpacingsIn, 0) >= 90;
+  // Pair each front chain with its side (panel-point) chain when they
+  // are mutual nearest neighbours horizontally: frame/beam/depth come
+  // from the side chain (its callouts are unambiguous), beam levels
+  // from the front chain (the levels actually drawn).
+  const paired = new Set<ElevationProposal>();
+  const combined: ElevationProposal[] = [];
+  for (const front of elevations.filter(isFront)) {
+    const panels = elevations.filter((e) => !isFront(e) && !paired.has(e));
+    if (panels.length === 0) break;
+    const panel = panels.reduce((best, e) =>
+      Math.abs(e.x - front.x) < Math.abs(best.x - front.x) ? e : best,
+    );
+    const fronts = elevations.filter(isFront);
+    const panelsNearestFront = fronts.reduce((best, e) =>
+      Math.abs(e.x - panel.x) < Math.abs(best.x - panel.x) ? e : best,
+    );
+    if (panelsNearestFront !== front) continue;
+    paired.add(panel);
+    paired.add(front);
+    const frameHeightIn = panel.frameHeightIn ?? front.frameHeightIn;
+    combined.push({
+      x: panel.x,
+      y: front.y,
+      frameHeightIn,
+      beamLengthIn: panel.beamLengthIn ?? front.beamLengthIn,
+      frameDepthIn: panel.frameDepthIn ?? front.frameDepthIn,
+      levelSpacingsIn: front.levelSpacingsIn,
+      beamElevationsIn: front.beamElevationsIn.filter(
+        (level) => frameHeightIn == null || level < frameHeightIn,
+      ),
+    });
+  }
+  const merged: ElevationProposal[] = [...combined];
+  for (const elevation of elevations) {
+    if (paired.has(elevation)) continue;
+    const twin = merged.find(
+      (other) =>
+        other.frameHeightIn != null &&
+        other.frameHeightIn === elevation.frameHeightIn &&
+        other.beamLengthIn === elevation.beamLengthIn &&
+        // Side and front chains sit at different x; two chains on the
+        // same dimension line are two stacked elevations, not twins.
+        Math.abs(other.x - elevation.x) > 60,
+    );
+    if (!twin) {
+      merged.push(elevation);
+      continue;
+    }
+    const frontScore = (e: ElevationProposal) => (isFront(e) ? 1 : 0);
+    if (frontScore(elevation) > frontScore(twin)) {
+      merged[merged.indexOf(twin)] = elevation;
+    }
+  }
+
+  merged.sort((a, b) => a.x - b.x || a.y - b.y);
   return {
     measurements,
-    elevations,
+    elevations: merged,
     unassigned: measurements.filter((m) => !assigned.has(m)),
   };
 }
