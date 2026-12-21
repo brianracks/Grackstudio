@@ -46,7 +46,10 @@ export interface DigitizedTypeSpec {
 }
 
 function normalizeLabel(label: string): string {
-  return label.replace(/^type\s+/i, "").trim().toUpperCase();
+  const bare = label.replace(/^type\s+/i, "").trim().toUpperCase();
+  // OCR glyph confusion: a cell "B" read as "3" must still match the
+  // Type B elevation spec and placements.
+  return bare === "3" ? "B" : bare;
 }
 
 /**
@@ -143,16 +146,33 @@ export function buildDigitizedGroups(
   const groups: ConfigGroup[] = [];
   const taken = [...options.existingGroups];
   let cursorY = options.startYFt;
-  const placementPools = new Map<
-    string,
-    Array<{ xFt: number; yFt: number; rotation: number }>
-  >();
-  for (const placement of options.plan?.placements ?? []) {
-    const key = `${normalizeLabel(placement.label)}|${placement.double}|${placement.bays}`;
-    const pool = placementPools.get(key) ?? [];
-    pool.push({ xFt: placement.xFt, yFt: placement.yFt, rotation: placement.rotation });
-    placementPools.set(key, pool);
-  }
+  // Placement matching survives review edits in tiers: exact
+  // label+double+bays first, then same label+double with closest bays,
+  // then same double, then any remaining placement. An edited count
+  // must not orphan its row back to the generic stack.
+  const placementPool = [...(options.plan?.placements ?? [])];
+  const takePlacement = (label: string, double: boolean, bays: number) => {
+    const tiers: Array<(p: (typeof placementPool)[number]) => boolean> = [
+      (p) => normalizeLabel(p.label) === normalizeLabel(label) && p.double === double && p.bays === bays,
+      (p) => normalizeLabel(p.label) === normalizeLabel(label) && p.double === double,
+      (p) => p.double === double,
+      () => true,
+    ];
+    for (const tier of tiers) {
+      let bestIndex = -1;
+      let bestDiff = Infinity;
+      placementPool.forEach((placement, index) => {
+        if (!tier(placement)) return;
+        const diff = Math.abs(placement.bays - bays);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIndex = index;
+        }
+      });
+      if (bestIndex >= 0) return placementPool.splice(bestIndex, 1)[0];
+    }
+    return null;
+  };
   types.forEach((type, typeIndex) => {
     const label = type.label.trim() || `Type ${typeIndex + 1}`;
     const frameHeight = clampInt(type.frameHeightIn ?? template.uprightHeight, 48, 360, template.uprightHeight);
@@ -184,11 +204,14 @@ export function buildDigitizedGroups(
         (row.double ? 2 : 1) * (frameDepth / 12) +
         (row.double ? (template.rowSpacerLength || 12) / 12 : 0);
       const rowLayouts = Array.from({ length: count }, (_, r) => {
-        const key = `${normalizeLabel(label)}|${row.double}|${bays}`;
-        const pool = placementPools.get(key);
-        const placed = pool && pool.length > 0 ? pool.shift() : null;
+        const placed = takePlacement(label, row.double, bays);
         if (placed) {
-          return { id: `R${r + 1}`, ...placed };
+          return {
+            id: `R${r + 1}`,
+            xFt: placed.xFt,
+            yFt: placed.yFt,
+            rotation: placed.rotation,
+          };
         }
         return {
           id: `R${r + 1}`,

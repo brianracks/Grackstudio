@@ -18,7 +18,9 @@ function sheetTexts(): SrcText[] {
     t("52 \"", 219, 1507),
     t("24 \"", 219, 1564),
     t("24 \"", 219, 1600),
+    t("76 \"", 439, 1382),
     t("126 \"", 439, 1538),
+    t("24'-0\"", 255, 1418),
     // Elevation B: 20' frame, spacing column x=722
     t("20'-0\"", 628, 1454),
     t("8'-0\"", 817, 1241),
@@ -29,8 +31,19 @@ function sheetTexts(): SrcText[] {
     t("48 \"", 722, 1525),
     t("36 \"", 722, 1588),
     t("76 \"", 929, 1382),
+    t("126 \"", 929, 1538),
+    t("20'-0\"", 745, 1454),
     // Plan / title dims
-    t("112'-2\"", 900, 300),
+    t("112'-2\"", 493, 190),
+    t("112'-2\"", 1250, 190),
+    t("96'-0\"", 1698, 570),
+    // Repeated 60" aisle labels across the plan — must not chain onto
+    // an elevation depth callout or be read as a frame depth.
+    t("60 \"", 398, 349),
+    t("60 \"", 485, 349),
+    t("60 \"", 586, 349),
+    t("60 \"", 688, 349),
+    t("60 \"", 789, 349),
     t("28'-11\"", 500, 200),
     t("RACKING LAYOUT", 2418, 1488),
   ];
@@ -44,11 +57,15 @@ describe("analyzeDrawingDimensions", () => {
     assert.equal(a.frameHeightIn, 288);
     assert.equal(a.beamLengthIn, 96);
     assert.equal(a.frameDepthIn, 42);
-    assert.deepEqual(a.levelSpacingsIn, [64, 64, 52, 52, 24, 24]);
-    assert.deepEqual(a.beamElevationsIn, [24, 48, 100, 152, 216, 280]);
+    // Front-elevation chains (76" + 126") are the drawn beam levels;
+    // the side chains are bracing panel points and must not win.
+    assert.deepEqual(a.levelSpacingsIn, [76, 126]);
+    assert.deepEqual(a.beamElevationsIn, [126, 202]);
     assert.equal(b.frameHeightIn, 240);
-    assert.deepEqual(b.levelSpacingsIn, [48, 48, 48, 48, 36]);
-    assert.deepEqual(b.beamElevationsIn, [36, 84, 132, 180, 228]);
+    assert.equal(b.beamLengthIn, 96);
+    assert.equal(b.frameDepthIn, 42);
+    assert.deepEqual(b.levelSpacingsIn, [76, 126]);
+    assert.deepEqual(b.beamElevationsIn, [126, 202]);
   });
 
   it("keeps plan dimensions unassigned instead of forcing them into specs", () => {
@@ -60,7 +77,7 @@ describe("analyzeDrawingDimensions", () => {
 
   it("reads every dimension string on the sheet", () => {
     const analysis = analyzeDrawingDimensions(sheetTexts());
-    assert.equal(analysis.measurements.length, 21);
+    assert.equal(analysis.measurements.length, 32);
   });
 
   it("splits two elevation chains stacked on the same dimension line", () => {

@@ -153,13 +153,19 @@ interface RackActions {
   /**
    * Insert reviewed digitizer row groups as one undo step. "add" keeps
    * the current rack groups; "replace" swaps them for the digitized
-   * ones. Facility, safety, fences, and manual BOM lines are preserved
-   * unless a drawing facility is supplied on replace.
+   * ones. A supplied drawing facility applies in BOTH scopes — the
+   * digitized rows were placed against that building, so keeping the
+   * old facility would strand them outside it — and stale interior
+   * walls, fences, omitted edges, and aisle width from the previous
+   * building do not carry into the new one.
    */
   applyDigitizedLayout: (
     groups: ConfigGroup[],
     mode: "add" | "replace",
-    facility?: Pick<Facility, "widthFt" | "lengthFt"> & { outline?: Facility["outline"] },
+    facility?: Pick<Facility, "widthFt" | "lengthFt"> & {
+      outline?: Facility["outline"];
+      aisleWidthFt?: number;
+    },
   ) => void;
   importProject: (payload: unknown) => string | null;
   /** One history step for a reviewed floor-plan import. */
@@ -1183,10 +1189,17 @@ export const useRackStore = create<RackStore>()(
         if (digitized.length === 0) return;
         const { groups, facility } = get();
         const next = mode === "replace" ? digitized : [...groups, ...digitized];
-        const nextFacility =
-          mode === "replace" && facilityOverride
-            ? sanitizeFacility({ ...facility, ...facilityOverride })
-            : facility;
+        const nextFacility = facilityOverride
+          ? sanitizeFacility({
+              ...facility,
+              ...facilityOverride,
+              outline: facilityOverride.outline ?? null,
+              omittedOutline: [],
+              interiorWalls: [],
+              chainLinkFences: [],
+              aisleWidthFt: facilityOverride.aisleWidthFt ?? facility.aisleWidthFt,
+            })
+          : facility;
         setDesign({
           groups: layout(next, nextFacility.aisleWidthFt),
           facility: nextFacility,

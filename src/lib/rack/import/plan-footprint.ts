@@ -87,10 +87,55 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
+interface FloodRegion {
+  count: number;
+  minX: number; maxX: number; minY: number; maxY: number;
+  touchesBorder: boolean;
+  rowMin: Int32Array;
+  rowMax: Int32Array;
+}
+
+function floodRegion(
+  blocked: Uint8Array, width: number, height: number, start: number,
+  visited: Uint8Array,
+): FloodRegion {
+  const queue = new Int32Array(width * height);
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = start;
+  visited[start] = 1;
+  let minX = width, maxX = -1, minY = height, maxY = -1;
+  let touchesBorder = false;
+  const rowMin = new Int32Array(height).fill(width);
+  const rowMax = new Int32Array(height).fill(-1);
+  while (head < tail) {
+    const px = queue[head++];
+    const y = (px / width) | 0;
+    const x = px - y * width;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (x < rowMin[y]) rowMin[y] = x;
+    if (x > rowMax[y]) rowMax[y] = x;
+    if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesBorder = true;
+    if (x > 0) { const n = px - 1; if (!blocked[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+    if (x < width - 1) { const n = px + 1; if (!blocked[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+    if (y > 0) { const n = px - width; if (!blocked[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+    if (y < height - 1) { const n = px + width; if (!blocked[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+  }
+  return { count: tail, minX, maxX, minY, maxY, touchesBorder, rowMin, rowMax };
+}
+
 export function detectPlanFootprint(
   pixels: RasterPixels,
-  seed?: { x: number; y: number } | null,
+  seed?: { x: number; y: number } | Array<{ x: number; y: number }> | null,
 ): PlanFootprint | null {
+  // Multiple seeds: a demising partition can split the building into
+  // compartments (one per rack block). Flood each seeded compartment
+  // and union them, or the footprint captures only one block and the
+  // other block's rows land at negative floor-plan coordinates.
+  const seeds = seed == null ? [null] : Array.isArray(seed) ? seed : [seed];
   const { data, width, height } = pixels;
   if (width < 80 || height < 80) return null;
   const total = width * height;
@@ -108,63 +153,34 @@ export function detectPlanFootprint(
   for (let attempt = 0; attempt < 3; attempt++) {
     const radius = baseRadius * (attempt + 1);
     const blocked = dilateWithIntegral(wall, width, height, radius);
-    const start = findSeed(blocked, width, height, seed);
-    if (start == null) continue;
     const visited = new Uint8Array(total);
-    const queue = new Int32Array(total);
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    visited[start] = 1;
     let minX = width;
     let maxX = -1;
     let minY = height;
     let maxY = -1;
-    let touchesBorder = false;
+    let tail = 0;
     const rowMin = new Int32Array(height).fill(width);
     const rowMax = new Int32Array(height).fill(-1);
-    while (head < tail) {
-      const p = queue[head++];
-      const y = (p / width) | 0;
-      const x = p - y * width;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (x < rowMin[y]) rowMin[y] = x;
-      if (x > rowMax[y]) rowMax[y] = x;
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) touchesBorder = true;
-      if (x > 0) {
-        const n = p - 1;
-        if (!blocked[n] && !visited[n]) {
-          visited[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-      if (x < width - 1) {
-        const n = p + 1;
-        if (!blocked[n] && !visited[n]) {
-          visited[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-      if (y > 0) {
-        const n = p - width;
-        if (!blocked[n] && !visited[n]) {
-          visited[n] = 1;
-          queue[tail++] = n;
-        }
-      }
-      if (y < height - 1) {
-        const n = p + width;
-        if (!blocked[n] && !visited[n]) {
-          visited[n] = 1;
-          queue[tail++] = n;
-        }
+    for (const seedPoint of seeds) {
+      const start = findSeed(blocked, width, height, seedPoint);
+      if (start == null || visited[start]) continue;
+      const region = floodRegion(blocked, width, height, start, visited);
+      // A compartment that leaks to the image border (or swallows the
+      // sheet) is not the building interior; skip it, keep the rest.
+      if (region.touchesBorder || region.count > total * 0.7) continue;
+      if (region.count < total * 0.005) continue;
+      tail += region.count;
+      minX = Math.min(minX, region.minX);
+      maxX = Math.max(maxX, region.maxX);
+      minY = Math.min(minY, region.minY);
+      maxY = Math.max(maxY, region.maxY);
+      for (let y = region.minY; y <= region.maxY; y++) {
+        if (region.rowMax[y] < 0) continue;
+        if (region.rowMin[y] < rowMin[y]) rowMin[y] = region.rowMin[y];
+        if (region.rowMax[y] > rowMax[y]) rowMax[y] = region.rowMax[y];
       }
     }
-    if (touchesBorder || tail > total * 0.7) continue;
-    if (tail < total * 0.005) continue;
+    if (tail === 0 || maxX < 0) continue;
     const pad = radius + 1;
     const left = Math.max(0, minX - pad);
     const right = Math.min(width - 1, maxX + pad);

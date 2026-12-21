@@ -779,33 +779,60 @@ export function detectPlanRows(
   // then a plain Type N.
   const labelByCluster = new Map<number, string>();
   const votes = new Map<number, Map<string, number>>();
+  const faceVotes = new Map<Face, Map<string, number>>();
   for (const text of texts) {
-    const letter = text.text.trim().toUpperCase();
+    // OCR reads a cell "B" as "3" often enough to guard: a lone 3
+    // inside a bay cell is a type letter, not a number.
+    const raw = text.text.trim().toUpperCase();
+    const letter = raw === "3" ? "B" : raw;
     if (!/^[A-Z]$/.test(letter)) continue;
     const tx = useHorizontal ? text.y : text.x;
     const ty = useHorizontal ? text.x : text.y;
     for (const face of faces) {
       if (tx < face.a0 || tx > face.a1 || ty < face.top || ty > face.bottom) continue;
+      const own = faceVotes.get(face) ?? new Map<string, number>();
+      own.set(letter, (own.get(letter) ?? 0) + 1);
+      faceVotes.set(face, own);
       if (face.typeIndex < 0) continue;
       const clusterVotes = votes.get(face.typeIndex) ?? new Map<string, number>();
       clusterVotes.set(letter, (clusterVotes.get(letter) ?? 0) + 1);
       votes.set(face.typeIndex, clusterVotes);
     }
   }
+  const faceLetter = new Map<Face, string>();
+  for (const [face, own] of faceVotes) {
+    const [letter] = [...own.entries()].sort((a, b) => b[1] - a[1])[0];
+    faceLetter.set(face, letter);
+  }
   for (const [index, clusterVotes] of votes) {
     const [letter] = [...clusterVotes.entries()].sort((a, b) => b[1] - a[1])[0];
     labelByCluster.set(index, letter);
   }
-  let unnamed = 0;
   clusters.forEach((cluster, index) => {
     if (labelByCluster.has(index)) return;
     const shaped = useHorizontal ? null : shapeLabel(cluster);
     if (shaped && ![...labelByCluster.values()].includes(shaped)) {
       labelByCluster.set(index, shaped);
-    } else {
-      unnamed++;
-      labelByCluster.set(index, `${unnamed}`);
     }
+  });
+  // A cluster that stayed unnamed while a sibling was named A is the
+  // next type letter (B), not "Type 3" — sheets letter types in order.
+  // Only when nothing was named at all do clusters stay Type 1, 2, ...
+  const anyNamed = [...labelByCluster.values()].some((v) => /^[A-Z]$/.test(v));
+  let unnamed = 0;
+  clusters.forEach((cluster, index) => {
+    if (labelByCluster.has(index)) return;
+    if (anyNamed) {
+      const used = new Set(labelByCluster.values());
+      let code = 65;
+      while (code <= 90 && used.has(String.fromCharCode(code))) code++;
+      if (code <= 90) {
+        labelByCluster.set(index, String.fromCharCode(code));
+        return;
+      }
+    }
+    unnamed++;
+    labelByCluster.set(index, `${unnamed}`);
   });
 
   // Pair adjacent faces into double rows: flue gap (well under an aisle),
@@ -819,7 +846,9 @@ export function detectPlanRows(
     label:
       face.typeIndex >= 0
         ? `Type ${labelByCluster.get(face.typeIndex)}`
-        : "Type ?",
+        : faceLetter.has(face)
+          ? `Type ${faceLetter.get(face)}`
+          : "Type ?",
   }));
   const paired = new Set<number>();
   const entriesByLabel = new Map<string, PlanRowEntry[]>();
@@ -887,7 +916,7 @@ export function detectPlanRows(
       );
       isDouble =
         gap < 0.7 * result.cellWidth &&
-        next.face.bays === current.face.bays &&
+        Math.abs(next.face.bays - current.face.bays) <= 2 &&
         (next.label === current.label || next.label === "Type ?" || current.label === "Type ?") &&
         overlap > 0.6 * shorter;
     }
@@ -895,11 +924,18 @@ export function detectPlanRows(
       paired.add(i);
       paired.add(i + 1);
       const label = current.label !== "Type ?" ? current.label : next.label;
-      addEntry(label, { double: true, bays: current.face.bays, count: 1 });
+      // Asymmetric double (7 bays one face, 6 the other): review gets
+      // a double entry for the shared bays plus a single entry for the
+      // extra bay(s), so bay-face counts stay exact; the placement is
+      // still one physical double row at the longer extent.
+      const sharedBays = Math.min(current.face.bays, next.face.bays);
+      const extraBays = Math.abs(current.face.bays - next.face.bays);
+      addEntry(label, { double: true, bays: sharedBays, count: 1 });
+      if (extraBays > 0) addEntry(label, { double: false, bays: extraBays, count: 1 });
       addPlacement(
         label,
         true,
-        current.face.bays,
+        Math.max(current.face.bays, next.face.bays),
         Math.min(current.face.a0, next.face.a0),
         Math.max(current.face.a1, next.face.a1),
         Math.min(current.face.top, next.face.top),
@@ -965,6 +1001,30 @@ export function detectPlanRows(
     notes.push(
       `${faces.length - labeledFaces} row face${faces.length - labeledFaces === 1 ? "" : "s"} had no readable type letter.`,
     );
+  }
+  // Cross-check against the sheet's own cell letters: if the drawing
+  // labels more bay cells of a type than segmentation counted, some
+  // cells are hidden (revision clouds, path-of-travel lines) and the
+  // count needs a human look in review — never silently undercount.
+  const letterTotals = new Map<string, number>();
+  const seenLetters = new Set<string>();
+  for (const text of texts) {
+    const raw = text.text.trim().toUpperCase();
+    const letter = raw === "3" ? "B" : raw;
+    if (!/^[A-Z]$/.test(letter)) continue;
+    const key = `${letter}|${Math.round(text.x / 24)}|${Math.round(text.y / 24)}`;
+    if (seenLetters.has(key)) continue;
+    seenLetters.add(key);
+    letterTotals.set(letter, (letterTotals.get(letter) ?? 0) + 1);
+  }
+  for (const type of types) {
+    const letter = type.label.replace(/^Type\s+/i, "").toUpperCase();
+    const labelled = letterTotals.get(letter) ?? 0;
+    if (labelled > type.bayFaces && labelled <= type.bayFaces * 1.5) {
+      notes.push(
+        `The sheet labels ${labelled} ${type.label} bay cells but ${type.bayFaces} were counted — ${labelled - type.bayFaces} may be hidden under revision clouds or lines. Check the ${type.label} row counts below before applying.`,
+      );
+    }
   }
   if (types.some((type) => /^Type \d+$/.test(type.label))) {
     notes.push("Type letters could not be named from the drawing — rename the types in review.");
