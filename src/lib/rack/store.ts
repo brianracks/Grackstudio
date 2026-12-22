@@ -17,6 +17,7 @@ import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./gu
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { bayKey, mutateBayLevels, patchBays, resolveBay, sanitizeBayOverrides, type BayScope } from "./bay-config";
 import { groupRackSelection, sameFloorPlanItem } from "./plan-select";
+import { rotateRowsTogether } from "./rack-plan";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { deleteWallSegments, sanitizeFacility, sanitizeOutline } from "./plan-draw";
 import { designFingerprint, findDesign, freshDesignSnapshot, loadProjectLibrary, migrateRackPersistState } from "./projects";
@@ -841,8 +842,14 @@ export const useRackStore = create<RackStore>()(
         let nextGroups = groups;
         let nextSafety = safetyElements;
         let nextFeatures = buildingFeatures;
+        const racks = selectedItems.flatMap((item) =>
+          item.type === "rack" ? [{ groupIndex: item.groupIndex, rowIndex: item.rowIndex }] : [],
+        );
+        const spun = racks.length >= 2 ? rotateRowsTogether(groups, racks, angleDeg) : null;
+        if (spun) nextGroups = spun;
         for (const item of selectedItems) {
           if (item.type === "rack") {
+            if (spun) continue;
             nextGroups = nextGroups.map((g, gi) => {
               if (gi !== item.groupIndex) return g;
               return {
