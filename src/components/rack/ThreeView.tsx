@@ -105,8 +105,10 @@ function InstancedBoxes({
 }
 
 /**
- * 5.5 in stringer pallet. Deck boards run across the width. Three 2x4-style
- * stringers run front to back, with fork notches in the bottom edge.
+ * 5.5 in stringer pallet. Deck boards run across the width with slots wide
+ * enough to see the wire deck through them. Three stringers run front to
+ * back and meet both decks; fork notches are only the missing bottom edge
+ * between the bottom boards, so the top deck does not float.
  * `baseY` is the floor or the top of the beam face.
  */
 function addWoodPallet(
@@ -124,15 +126,22 @@ function addWoodPallet(
   const stringerH = 4.2;
   const notchH = 1.45;
   const stringerT = 1.5;
-  const gap = 0.4;
-  const remain = Math.max(depth * 0.85, depth - 6 * gap);
-  const lead = remain * 0.16;
-  const inner = (remain - 2 * lead) / 5;
+  const overlap = 0.16;
+  const seams = 6;
+  let gap = 1.6;
+  let boardSum = depth - seams * gap;
+  if (boardSum < depth * 0.7) {
+    boardSum = depth * 0.7;
+    gap = (depth - boardSum) / seams;
+  }
+  const lead = Math.min(5.75, Math.max(2.5, boardSum * 0.17));
+  const inner = (boardSum - 2 * lead) / 5;
   let zCursor = z - depth / 2;
+  const deckBottom = baseY + botT + stringerH;
   for (const boardD of [lead, inner, inner, inner, inner, inner, lead]) {
     topBoards.push({
-      position: [x, baseY + botT + stringerH + topT / 2, zCursor + boardD / 2],
-      scale: [width * 0.98, topT, boardD],
+      position: [x, deckBottom + topT / 2 - overlap / 2, zCursor + boardD / 2],
+      scale: [width * 0.98, topT + overlap, boardD],
     });
     zCursor += boardD + gap;
   }
@@ -142,20 +151,21 @@ function addWoodPallet(
   for (const cz of bottomZ) {
     bottomBoards.push({
       position: [x, baseY + botT / 2, cz],
-      scale: [width * 0.98, botT, bottomD],
+      scale: [width * 0.98, botT + overlap, bottomD],
     });
   }
 
   const inset = stringerT / 2 + 0.35;
+  const bodyH = stringerH - notchH;
   for (const sx of [x - width / 2 + inset, x, x + width / 2 - inset]) {
     stringers.push({
-      position: [sx, baseY + botT + notchH + (stringerH - notchH) / 2, z],
-      scale: [stringerT, stringerH - notchH, depth * 0.98],
+      position: [sx, baseY + botT + notchH + bodyH / 2, z],
+      scale: [stringerT, bodyH + overlap, depth * 0.98],
     });
     for (const cz of bottomZ) {
       stringers.push({
-        position: [sx, baseY + notchH / 2, cz],
-        scale: [stringerT, notchH, bottomD * 0.92],
+        position: [sx, baseY + botT + notchH / 2, cz],
+        scale: [stringerT, notchH + overlap, bottomD * 0.92],
       });
     }
   }
@@ -311,29 +321,26 @@ function RackRow({
                 scale: [1.5, 1.05, depth - 1.2],
               });
             }
-            // Pallets cover this lattice, so it is not built while they are shown.
-            // Exposed decks use a 6" × 8" grid instead of the old 2.5" lattice:
-            // still a wire deck, far fewer instances on a phone.
-            if (!showPallets) {
-              const wireW = 0.42;
-              const numCross = Math.max(8, Math.round(innerW / 6));
-              const numLong = Math.max(4, Math.round(innerD / 8));
-              const x0 = xStart + (bayWidth - innerW) / 2;
-              const z0 = zOffset - innerD / 2;
-              for (let w = 0; w <= numCross; w++) {
-                const wx = x0 + (w * innerW) / numCross;
-                wires.push({
-                  position: [wx, deckY, zOffset],
-                  scale: [wireW, wireW, innerD],
-                });
-              }
-              for (let w = 0; w <= numLong; w++) {
-                const wz = z0 + (w * innerD) / numLong;
-                wires.push({
-                  position: [xMid, deckY + 0.14, wz],
-                  scale: [innerW, wireW, wireW],
-                });
-              }
+            // 6" × 8" grid, including while pallets are on, so the grate shows
+            // through the deck slots and the open bays between bottom boards.
+            const wireW = 0.42;
+            const numCross = Math.max(8, Math.round(innerW / 6));
+            const numLong = Math.max(4, Math.round(innerD / 8));
+            const x0 = xStart + (bayWidth - innerW) / 2;
+            const z0 = zOffset - innerD / 2;
+            for (let w = 0; w <= numCross; w++) {
+              const wx = x0 + (w * innerW) / numCross;
+              wires.push({
+                position: [wx, deckY, zOffset],
+                scale: [wireW, wireW, innerD],
+              });
+            }
+            for (let w = 0; w <= numLong; w++) {
+              const wz = z0 + (w * innerD) / numLong;
+              wires.push({
+                position: [xMid, deckY + 0.06, wz],
+                scale: [innerW, wireW, wireW],
+              });
             }
           } else if (isProDeck) {
             const numPlanks = Math.max(3, Math.round(bayWidth / 18));
