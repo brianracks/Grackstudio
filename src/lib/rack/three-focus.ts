@@ -110,3 +110,67 @@ export function focusCameraForBounds(
     target: [cx, cy, cz],
   };
 }
+
+export type RowHighlightState = "selected" | "dimmed" | "none";
+
+export interface RowHighlightMaterial {
+  /** Always 1: rows stay fully solid in every state so the building keeps
+   * its 3D integrity while a group is highlighted (no ghost fade). */
+  opacity: 1;
+  transparent: false;
+  depthWrite: true;
+  /** Slight neutral lift for selected rows; undefined leaves the material
+   * at its normal color. Never a colored cast — selected racks keep their
+   * true colors, only slightly highlighted. */
+  emissive: string | undefined;
+  /** Emissive intensity on uprights/braces/beams (selected only). */
+  frameHighlight: number;
+  /** Emissive intensity on pallets/cargo/decks/guards (selected only). */
+  loadHighlight: number;
+  /** Non-selected rows fade by color only (desaturated + lightened toward
+   * pale gray), staying fully solid. */
+  fadeColors: boolean;
+}
+
+/**
+ * Material treatment per highlight state: the selected group keeps its
+ * normal colors with a slight neutral lift, and non-selected rows fade
+ * back by color — washed out toward pale gray but fully opaque, so they
+ * keep their solid 3D form. Transparency is never used; it made
+ * unselected racks look broken. Isolate mode hides unselected rows
+ * entirely and does not use this.
+ */
+export function rowHighlightMaterial(highlight: RowHighlightState): RowHighlightMaterial {
+  const selected = highlight === "selected";
+  return {
+    opacity: 1,
+    transparent: false,
+    depthWrite: true,
+    emissive: selected ? "#fff7ed" : undefined,
+    frameHighlight: selected ? 0.1 : 0,
+    loadHighlight: selected ? 0.06 : 0,
+    fadeColors: highlight === "dimmed",
+  };
+}
+
+/**
+ * Faded version of a hex color for non-selected rows: mostly desaturated
+ * toward its own luminance, then lightened toward pale gray (238). Fully
+ * opaque — the row keeps its solid form, it just washes out so the
+ * true-color selected group stands out. Non-hex input returned unchanged.
+ */
+export function fadedColor(hex: string): string {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return hex;
+  const digits = match[1].length === 3 ? [...match[1]].map((c) => c + c).join("") : match[1];
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16));
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const channel = (value: number) => {
+    const desaturated = value + (luminance - value) * 0.75;
+    const lightened = desaturated + (238 - desaturated) * 0.45;
+    return Math.round(Math.min(255, Math.max(0, lightened)))
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `#${channel(r)}${channel(g)}${channel(b)}`;
+}
