@@ -288,6 +288,38 @@ export function groupRackSelection(groups: ConfigGroup[], groupId: string): Floo
   }));
 }
 
+export interface SingleRackRowSelection {
+  /** Group the clicked row belongs to; becomes the active group so the
+   * group selector and configuration specs show that row's group. */
+  activeGroupId: string;
+  /** Exactly the one clicked row. */
+  selectedItems: FloorPlanItem[];
+  /** Row the elevation view should show for the active group. */
+  elevationRowIndex: number;
+}
+
+/**
+ * Selection state for clicking one rack row (3D studio): that row alone is
+ * highlighted, and its group becomes active so the configuration specs
+ * follow the click. Unlike picking a group, this does not select the
+ * group's other rows. Null for an unknown row or a floor-plan-hidden
+ * group, matching groupRackSelection.
+ */
+export function singleRackRowSelection(
+  groups: ConfigGroup[],
+  groupIndex: number,
+  rowIndex: number,
+): SingleRackRowSelection | null {
+  const group = groups[groupIndex];
+  if (!group || !group.rowLayouts[rowIndex]) return null;
+  if (group.visibleInFloorPlan === false) return null;
+  return {
+    activeGroupId: group.id,
+    selectedItems: [{ type: "rack", groupIndex, rowIndex }],
+    elevationRowIndex: rowIndex,
+  };
+}
+
 /**
  * The group whose every row — and nothing else — is selected, or null. Lets
  * the plan label a group selection by group ("G1 · all 7 rows") instead of a

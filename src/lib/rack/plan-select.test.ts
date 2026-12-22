@@ -8,6 +8,7 @@ import {
   groupRackSelection,
   itemsInBox,
   mergeFloorPlanSelection,
+  singleRackRowSelection,
   wholeGroupSelection,
 } from "./plan-select.ts";
 import type { BuildingFeature, ConfigGroup, SafetyElement } from "./types.ts";
@@ -348,5 +349,28 @@ describe("group selection on the floor plan", () => {
     );
     assert.equal(wholeGroupSelection(groups, [{ type: "safety", safetyIndex: 0 }]), null);
     assert.equal(wholeGroupSelection(groups, []), null);
+  });
+
+  it("clicking one row selects only it and activates its group", () => {
+    const groups = [groupA, groupB];
+    // Second row of G2: only that row is highlighted (not all of G2), and
+    // G2 becomes active so the group selector / config specs follow.
+    assert.deepEqual(singleRackRowSelection(groups, 1, 1), {
+      activeGroupId: "G2",
+      selectedItems: [{ type: "rack", groupIndex: 1, rowIndex: 1 }],
+      elevationRowIndex: 1,
+    });
+    assert.deepEqual(singleRackRowSelection(groups, 0, 2), {
+      activeGroupId: "G1",
+      selectedItems: [{ type: "rack", groupIndex: 0, rowIndex: 2 }],
+      elevationRowIndex: 2,
+    });
+  });
+
+  it("clicking an unknown or floor-plan-hidden row selects nothing", () => {
+    const hidden = { ...groupB, visibleInFloorPlan: false };
+    assert.equal(singleRackRowSelection([groupA, groupB], 2, 0), null);
+    assert.equal(singleRackRowSelection([groupA, groupB], 0, 3), null);
+    assert.equal(singleRackRowSelection([groupA, hidden], 1, 0), null);
   });
 });
