@@ -4,7 +4,9 @@ import { DEMO_GROUPS } from "./defaults.ts";
 import { groupRackSelection } from "./plan-select.ts";
 import {
   focusCameraForBounds,
+  fadedColor,
   rackRowKey,
+  rowHighlightMaterial,
   selectedRackRowKeys,
   selectionBoundsIn,
 } from "./three-focus.ts";
@@ -97,5 +99,54 @@ describe("3D focus camera", () => {
     const dist = (v: typeof wide) =>
       Math.hypot(v.position[0] - v.target[0], v.position[1] - v.target[1], v.position[2] - v.target[2]);
     assert.ok(dist(phone) > dist(wide));
+  });
+});
+
+describe("3D highlight material treatment", () => {
+  it("keeps rows fully solid in every state — no ghost fade", () => {
+    for (const state of ["selected", "dimmed", "none"] as const) {
+      const material = rowHighlightMaterial(state);
+      assert.equal(material.opacity, 1, state);
+      assert.equal(material.transparent, false, state);
+      assert.equal(material.depthWrite, true, state);
+    }
+  });
+
+  it("selected rows keep normal color with only a slight neutral lift", () => {
+    const selected = rowHighlightMaterial("selected");
+    // Warm white, not amber: no color cast on the true rack colors.
+    assert.equal(selected.emissive, "#fff7ed");
+    assert.ok(selected.frameHighlight > 0 && selected.frameHighlight <= 0.15);
+    assert.ok(selected.loadHighlight > 0 && selected.loadHighlight < selected.frameHighlight);
+    assert.equal(selected.fadeColors, false);
+  });
+
+  it("non-selected rows fade by color only; no selection is untouched", () => {
+    const dimmed = rowHighlightMaterial("dimmed");
+    assert.equal(dimmed.emissive, undefined);
+    assert.equal(dimmed.frameHighlight, 0);
+    assert.equal(dimmed.loadHighlight, 0);
+    assert.equal(dimmed.fadeColors, true);
+
+    const none = rowHighlightMaterial("none");
+    assert.equal(none.emissive, undefined);
+    assert.equal(none.fadeColors, false);
+  });
+
+  it("fades colors toward pale gray, leaving non-hex alone", () => {
+    const fadedOrange = fadedColor("#f97316");
+    assert.match(fadedOrange, /^#[0-9a-f]{6}$/);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(fadedOrange.slice(i, i + 2), 16));
+    // Saturation collapses vs the original orange (249/115/22) and the
+    // weak channels lighten a lot: washed out, not darkened.
+    assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 40, fadedOrange);
+    assert.ok(g > 115 && b > 22, fadedOrange);
+    assert.ok(Math.min(r, g, b) > 140, fadedOrange);
+    // Dark colors fade up toward gray instead of staying near-black.
+    const fadedDark = fadedColor("#1e293b");
+    const darkChannels = [1, 3, 5].map((i) => parseInt(fadedDark.slice(i, i + 2), 16));
+    assert.ok(Math.min(...darkChannels) > 100, fadedDark);
+    assert.equal(fadedColor("orange"), "orange");
+    assert.match(fadedColor("#abc"), /^#[0-9a-f]{6}$/);
   });
 });

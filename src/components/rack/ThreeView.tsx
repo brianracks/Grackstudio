@@ -28,7 +28,9 @@ import { wholeGroupSelection } from "@/lib/rack/plan-select";
 import { useActiveGroup, useRackStore } from "@/lib/rack/store";
 import {
   focusCameraForBounds,
+  fadedColor,
   rackRowKey,
+  rowHighlightMaterial,
   selectedRackRowKeys,
   selectionBoundsIn,
 } from "@/lib/rack/three-focus";
@@ -56,7 +58,6 @@ function InstancedBoxes({
   metalness = 0.18,
   emissive,
   emissiveIntensity = 0,
-  opacity = 1,
 }: {
   items: BoxItem[];
   color: string;
@@ -64,7 +65,6 @@ function InstancedBoxes({
   metalness?: number;
   emissive?: string;
   emissiveIntensity?: number;
-  opacity?: number;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
@@ -96,9 +96,9 @@ function InstancedBoxes({
         metalness={metalness}
         emissive={emissive ?? "#000000"}
         emissiveIntensity={emissiveIntensity}
-        transparent={opacity < 1}
-        opacity={opacity}
-        depthWrite={opacity >= 1}
+        transparent={false}
+        opacity={1}
+        depthWrite
       />
     </instancedMesh>
   );
@@ -450,39 +450,41 @@ function RackRow({
     isSupports,
   ]);
 
-  // Selected rows glow amber (frame strongest, pallets/cargo lighter so the
-  // highlight reads with pallets on or off); unselected rows fade back while
-  // a selection exists, so the picked group stands out from the building.
-  const dimmed = highlight === "dimmed";
-  const glow = highlight === "selected" ? "#f59e0b" : undefined;
-  const opacity = dimmed ? 0.14 : 1;
-  const frameGlow = highlight === "selected" ? 0.55 : 0;
-  const loadGlow = highlight === "selected" ? 0.22 : 0;
+  // Selected rows keep their normal colors with only a slight neutral
+  // lift. Non-selected rows fade by color only — desaturated and
+  // lightened toward pale gray, but fully solid (opacity 1, depth
+  // writing on) — so the building keeps its 3D integrity while the
+  // true-color picked group stands out. Isolate mode hides them instead.
+  const material = rowHighlightMaterial(highlight);
+  const lift = material.emissive;
+  const frameHighlight = material.frameHighlight;
+  const loadHighlight = material.loadHighlight;
+  const rowColor = (hex: string) => (material.fadeColors ? fadedColor(hex) : hex);
   return (
     <group>
-      <InstancedBoxes items={built.columns} color={group.uprightColor} roughness={0.4} emissive={glow} emissiveIntensity={frameGlow} opacity={opacity} />
+      <InstancedBoxes items={built.columns} color={rowColor(group.uprightColor)} roughness={0.4} emissive={lift} emissiveIntensity={frameHighlight} />
       <InstancedBoxes
         items={built.braces}
-        color={group.uprightColor}
+        color={rowColor(group.uprightColor)}
         roughness={0.42}
         metalness={0.22}
-        emissive={glow}
-        emissiveIntensity={frameGlow}
-        opacity={opacity}
+        emissive={lift}
+        emissiveIntensity={frameHighlight}
+       
       />
-      <InstancedBoxes items={built.beams} color={group.beamColor} roughness={0.32} emissive={glow} emissiveIntensity={frameGlow} opacity={opacity} />
-      <InstancedBoxes items={built.wood} color="#c4a574" roughness={0.75} metalness={0.05} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.palletBoards} color="#f0d3a4" roughness={0.78} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.palletBottoms} color="#e2c08a" roughness={0.8} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.palletStringers} color="#c9a36e" roughness={0.84} metalness={0.02} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.cargo} color="#d2a679" roughness={0.85} metalness={0} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.boots} color="#eab308" roughness={0.5} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.ends} color="#ca8a04" roughness={0.45} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.channels} color="#7b8794" roughness={0.38} metalness={0.55} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.planks} color="#94a3b8" roughness={0.4} metalness={0.45} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.slots} color="#1e293b" roughness={0.7} metalness={0.2} opacity={opacity} />
-      <InstancedBoxes items={built.supports} color="#475569" roughness={0.45} metalness={0.3} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
-      <InstancedBoxes items={built.wires} color="#cfd6dd" roughness={0.28} metalness={0.72} emissive={glow} emissiveIntensity={loadGlow} opacity={opacity} />
+      <InstancedBoxes items={built.beams} color={rowColor(group.beamColor)} roughness={0.32} emissive={lift} emissiveIntensity={frameHighlight} />
+      <InstancedBoxes items={built.wood} color={rowColor("#c4a574")} roughness={0.75} metalness={0.05} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.palletBoards} color={rowColor("#f0d3a4")} roughness={0.78} metalness={0.02} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.palletBottoms} color={rowColor("#e2c08a")} roughness={0.8} metalness={0.02} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.palletStringers} color={rowColor("#c9a36e")} roughness={0.84} metalness={0.02} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.cargo} color={rowColor("#d2a679")} roughness={0.85} metalness={0} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.boots} color={rowColor("#eab308")} roughness={0.5} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.ends} color={rowColor("#ca8a04")} roughness={0.45} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.channels} color={rowColor("#7b8794")} roughness={0.38} metalness={0.55} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.planks} color={rowColor("#94a3b8")} roughness={0.4} metalness={0.45} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.slots} color={rowColor("#1e293b")} roughness={0.7} metalness={0.2} />
+      <InstancedBoxes items={built.supports} color={rowColor("#475569")} roughness={0.45} metalness={0.3} emissive={lift} emissiveIntensity={loadHighlight} />
+      <InstancedBoxes items={built.wires} color={rowColor("#cfd6dd")} roughness={0.28} metalness={0.72} emissive={lift} emissiveIntensity={loadHighlight} />
     </group>
   );
 }
