@@ -47,6 +47,82 @@ export function rowLocalToWorld(
   };
 }
 
+/**
+ * Spin two or more rows around one shared center, the centroid of their
+ * centers, and turn each row by the same angle. One row still spins on its
+ * own center (returns null). Distances between rows stay put, so aisle
+ * widths survive a north-south / east-west turn.
+ */
+export function rotateRowsTogether(
+  groups: ConfigGroup[],
+  racks: Array<{ groupIndex: number; rowIndex: number }>,
+  angleDeg: number,
+): ConfigGroup[] | null {
+  const seen = new Set<string>();
+  const hits: Array<{
+    groupIndex: number;
+    rowIndex: number;
+    lengthFt: number;
+    depthFt: number;
+    cx: number;
+    cy: number;
+  }> = [];
+  for (const rack of racks) {
+    const key = `${rack.groupIndex}:${rack.rowIndex}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const group = groups[rack.groupIndex];
+    const row = group?.rowLayouts[rack.rowIndex];
+    if (!group || !row) continue;
+    const { lengthFt, depthFt } = rowFootprint(group, rack.rowIndex);
+    hits.push({
+      groupIndex: rack.groupIndex,
+      rowIndex: rack.rowIndex,
+      lengthFt,
+      depthFt,
+      cx: row.xFt + lengthFt / 2,
+      cy: row.yFt + depthFt / 2,
+    });
+  }
+  if (hits.length < 2 || !Number.isFinite(angleDeg) || angleDeg % 360 === 0) return null;
+  const pivotX = hits.reduce((sum, hit) => sum + hit.cx, 0) / hits.length;
+  const pivotY = hits.reduce((sum, hit) => sum + hit.cy, 0) / hits.length;
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const moved = new Map(
+    hits.map((hit) => {
+      const dx = hit.cx - pivotX;
+      const dy = hit.cy - pivotY;
+      return [
+        `${hit.groupIndex}:${hit.rowIndex}`,
+        {
+          xFt: pivotX + dx * cos - dy * sin - hit.lengthFt / 2,
+          yFt: pivotY + dx * sin + dy * cos - hit.depthFt / 2,
+        },
+      ] as const;
+    }),
+  );
+  let any = false;
+  const next = groups.map((group, groupIndex) => {
+    let changed = false;
+    const rowLayouts = group.rowLayouts.map((row, rowIndex) => {
+      const shift = moved.get(`${groupIndex}:${rowIndex}`);
+      if (!shift) return row;
+      changed = true;
+      any = true;
+      return {
+        ...row,
+        xFt: shift.xFt,
+        yFt: shift.yFt,
+        rotation: (((row.rotation || 0) + angleDeg) % 360 + 360) % 360,
+      };
+    });
+    return changed ? { ...group, rowLayouts } : group;
+  });
+  return any ? next : null;
+}
+
 function quad(
   row: RowLayout,
   lengthFt: number,

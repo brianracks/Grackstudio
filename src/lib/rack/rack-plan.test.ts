@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEMO_GROUPS } from "./defaults.ts";
-import { rackRunPlan } from "./rack-plan.ts";
+import { rackRunPlan, rotateRowsTogether } from "./rack-plan.ts";
 import type { ConfigGroup, PlanPoint } from "./types.ts";
 
 function group(overrides: Partial<ConfigGroup> = {}): ConfigGroup {
@@ -61,5 +61,45 @@ describe("rack run plan", () => {
     const edgeY = run.bays[0].corners[1].yFt - run.bays[0].corners[0].yFt;
     assert.ok(Math.abs(edgeX) > 0.5 && Math.abs(edgeY) > 0.5);
     assert.ok(Math.abs(run.bays[0].labelAngleRad - Math.PI / 4) < 1e-6);
+  });
+});
+
+describe("rotate rows together", () => {
+  const pair = () =>
+    group({
+      numRows: 2,
+      rowLayouts: [
+        { id: "R1", xFt: 0, yFt: 0, rotation: 0 },
+        { id: "R2", xFt: 0, yFt: 10, rotation: 0 },
+      ],
+    });
+
+  function centers(rows: { xFt: number; yFt: number }[]) {
+    return rows.map((row) => ({ xFt: row.xFt + 8, yFt: row.yFt + 1.75 }));
+  }
+
+  it("leaves a single row to spin on its own center", () => {
+    assert.equal(rotateRowsTogether([group()], [{ groupIndex: 0, rowIndex: 0 }], 90), null);
+  });
+
+  it("turns a block 90° around one center and keeps the aisle", () => {
+    const before = pair();
+    const after = rotateRowsTogether(
+      [before],
+      [
+        { groupIndex: 0, rowIndex: 0 },
+        { groupIndex: 0, rowIndex: 1 },
+      ],
+      90,
+    );
+    assert.ok(after);
+    const rows = after[0].rowLayouts;
+    assert.equal(rows[0].rotation, 90);
+    assert.equal(rows[1].rotation, 90);
+    near({ xFt: rows[0].xFt, yFt: rows[0].yFt }, { xFt: 5, yFt: 5 });
+    near({ xFt: rows[1].xFt, yFt: rows[1].yFt }, { xFt: -5, yFt: 5 });
+    const [a, b] = centers(rows);
+    const gap = Math.hypot(a.xFt - b.xFt, a.yFt - b.yFt) - 3.5;
+    assert.ok(Math.abs(gap - 6.5) < 1e-6);
   });
 });
