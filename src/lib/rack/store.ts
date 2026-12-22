@@ -16,7 +16,7 @@ import {
 import { normalizeRailLength, normalizeSectionCount, normalizeTurns } from "./guard-rail";
 import { colorForIndex, ensureRowLayouts, hydrateGroup, nextGroupId } from "./geometry";
 import { bayKey, mutateBayLevels, patchBays, resolveBay, sanitizeBayOverrides, type BayScope } from "./bay-config";
-import { groupRackSelection, sameFloorPlanItem } from "./plan-select";
+import { groupRackSelection, sameFloorPlanItem, singleRackRowSelection } from "./plan-select";
 import { rotateRowsTogether } from "./rack-plan";
 import { newManualBomLine, sanitizeManualBomLines } from "./manual-bom";
 import { deleteWallSegments, sanitizeFacility, sanitizeOutline } from "./plan-draw";
@@ -87,6 +87,8 @@ interface RackState {
 interface RackActions {
   setTab: (tab: TabId) => void;
   setActiveGroupId: (id: string) => void;
+  /** Highlight one rack row and make its group active (3D row click). */
+  selectRackRow: (groupIndex: number, rowIndex: number) => void;
   addGroup: () => void;
   duplicateActiveGroup: () => void;
   deleteGroup: (id: string) => void;
@@ -350,6 +352,20 @@ export const useRackStore = create<RackStore>()(
           elevationRowIndex: 0,
           selectedBayIndex: 0,
         }),
+
+      // Clicking a row in the 3D studio highlights just that row (the rest
+      // gray out) and moves the group selector to its group, so the
+      // configuration specs show that row's group. Deliberately not
+      // setActiveGroupId, which would highlight the whole group.
+      selectRackRow: (groupIndex, rowIndex) => {
+        const selection = singleRackRowSelection(get().groups, groupIndex, rowIndex);
+        if (!selection) return;
+        set({
+          ...selection,
+          selectedBeamLevelIdx: null,
+          selectedBayIndex: 0,
+        });
+      },
 
       addGroup: () => {
         const { groups, facility } = get();

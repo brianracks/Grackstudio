@@ -1047,7 +1047,13 @@ function ChainLinkFences({ origin }: { origin: { xFt: number; yFt: number } }) {
   );
 }
 
-function Scene({ isolate }: { isolate: boolean }) {
+function Scene({
+  isolate,
+  onRowClick,
+}: {
+  isolate: boolean;
+  onRowClick: (groupIndex: number, rowIndex: number) => void;
+}) {
   const groups = useRackStore((s) => s.groups);
   const selectedItems = useRackStore((s) => s.selectedItems);
   const selectedKeys = useMemo(() => selectedRackRowKeys(selectedItems), [selectedItems]);
@@ -1063,9 +1069,10 @@ function Scene({ isolate }: { isolate: boolean }) {
     <>
       {visible.map((group) =>
         group.rowLayouts.map((row, rIdx) => {
+          const groupIndex = groups.indexOf(group);
           const highlight: RowHighlight = !hasSelection
             ? "none"
-            : selectedKeys.has(rackRowKey(groups.indexOf(group), rIdx))
+            : selectedKeys.has(rackRowKey(groupIndex, rIdx))
               ? "selected"
               : "dimmed";
           // Isolate hides unselected rows entirely; walls/features stay so
@@ -1079,6 +1086,20 @@ function Scene({ isolate }: { isolate: boolean }) {
               key={`${group.id}-${row.id}-${rIdx}`}
               position={[dx, 0, dz]}
               rotation={[0, (-row.rotation * Math.PI) / 180, 0]}
+              onClick={(event) => {
+                // A click, not an orbit drag: R3F reports how far the
+                // pointer moved between press and release.
+                if (event.button !== 0 || event.delta > 8) return;
+                event.stopPropagation();
+                onRowClick(groupIndex, rIdx);
+              }}
+              onPointerOver={(event) => {
+                event.stopPropagation();
+                document.body.style.cursor = "pointer";
+              }}
+              onPointerOut={() => {
+                document.body.style.cursor = "";
+              }}
             >
               <RackRow group={group} rowIndex={rIdx} showPallets={showPallets} highlight={highlight} />
             </group>
@@ -1102,7 +1123,16 @@ function Scene({ isolate }: { isolate: boolean }) {
   );
 }
 
-function CameraRig({ resetKey, focusKey }: { resetKey: number; focusKey: number }) {
+function CameraRig({
+  resetKey,
+  focusKey,
+  clickedRowSignature,
+}: {
+  resetKey: number;
+  focusKey: number;
+  /** Signature of a row just picked by clicking it in 3D, if any. */
+  clickedRowSignature: { current: string | null };
+}) {
   const facility = useRackStore((s) => s.facility);
   const viewReset = useRackStore((s) => s.viewReset);
   const groups = useRackStore((s) => s.groups);
@@ -1160,10 +1190,19 @@ function CameraRig({ resetKey, focusKey }: { resetKey: number; focusKey: number 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, controls, facility, invalidate, resetKey, size.height, size.width, viewReset]);
 
-  // Cycling groups (or picking a row) while in 3D glides the camera to frame
-  // the newly selected rows. Grabbing the view cancels the glide.
+  // Cycling groups while in 3D glides the camera to frame the newly
+  // selected rows. Grabbing the view cancels the glide. Clicking a row in
+  // 3D is the exception: the camera stays put so rows can be clicked one
+  // after another to inspect their specs; Focus selected rows still frames
+  // the clicked row on demand.
   useEffect(() => {
     if (!bounds) return;
+    if (clickedRowSignature.current === signature) {
+      clickedRowSignature.current = null;
+      framedSignature.current = signature;
+      framedFocusKey.current = focusKey;
+      return;
+    }
     if (framedSignature.current === signature && framedFocusKey.current === focusKey) return;
     framedSignature.current = signature;
     framedFocusKey.current = focusKey;
@@ -1265,13 +1304,27 @@ export function ThreeView() {
   const setAutoRotate = useRackStore((s) => s.setAutoRotate);
   const setShowPallets = useRackStore((s) => s.setShowPallets);
   const clearSelection = useRackStore((s) => s.clearSelection);
+  const selectRackRow = useRackStore((s) => s.selectRackRow);
   const group = useActiveGroup();
   const groups = useRackStore((s) => s.groups);
   const selectedItems = useRackStore((s) => s.selectedItems);
   const [resetKey, setResetKey] = useState(0);
   const [focusKey, setFocusKey] = useState(0);
   const [isolate, setIsolate] = useState(false);
-  const selectedRows = selectedRackRowKeys(selectedItems).size;
+  const clickedRowSignature = useRef<string | null>(null);
+  const selectedKeys = selectedRackRowKeys(selectedItems);
+  const selectedRows = selectedKeys.size;
+  // Single click on a row: highlight just it and move the group selector
+  // (and configuration specs) to its group, without moving the camera.
+  const handleRowClick = (groupIndex: number, rowIndex: number) => {
+    const signature = rackRowKey(groupIndex, rowIndex);
+    // Only mark a signature change for the camera to skip; re-clicking the
+    // already-selected row changes nothing the camera would react to.
+    if (!(selectedKeys.size === 1 && selectedKeys.has(signature))) {
+      clickedRowSignature.current = signature;
+    }
+    selectRackRow(groupIndex, rowIndex);
+  };
   const wholeGroup = wholeGroupSelection(groups, selectedItems);
   const selectionLabel =
     selectedRows === 0
@@ -1299,7 +1352,7 @@ export function ThreeView() {
         <directionalLight position={[-180, 180, -120]} intensity={0.32} />
         <directionalLight position={[40, 120, -200]} intensity={0.22} />
         <gridHelper args={[2400, 80, "#94a3b8", "#cbd5e1"]} />
-        <Scene isolate={isolate} />
+        <Scene isolate={isolate} onRowClick={handleRowClick} />
         <OrbitControls
           makeDefault
           enableDamping
@@ -1313,12 +1366,16 @@ export function ThreeView() {
         />
         <BlockBrowserGestures />
         <PauseWhenHidden />
-        <CameraRig resetKey={resetKey} focusKey={focusKey} />
+        <CameraRig
+          resetKey={resetKey}
+          focusKey={focusKey}
+          clickedRowSignature={clickedRowSignature}
+        />
       </Canvas>
       <div className="no-print absolute top-4 left-4 max-w-[min(100%-2rem,20rem)] rounded-xl border border-border bg-background/92 p-3 text-xs shadow-xl">
         <div className="font-semibold">3D camera</div>
         <p className="mt-1 text-muted">
-          Drag to orbit · scroll or pinch to zoom · two fingers pan
+          Drag to orbit · scroll or pinch to zoom · two fingers pan · click a row to select it
         </p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <button
